@@ -72,11 +72,43 @@ void PartitionCommandGroup::update_file(std::uint8_t opcode, const std::string &
     std::ifstream input(path, std::ios::binary);
     if (!input)
         throw std::runtime_error("cannot open file: " + path);
-    const auto total_size = static_cast<std::size_t>(std::filesystem::file_size(path));
+    const auto total_size = std::filesystem::file_size(path);
+    std::uint32_t partition_size;
+    switch (opcode) {
+    case GMSL_COMMAND_UPDATE_SYS_FIRMWARE:
+        partition_size = 0x20000;
+        break;
+    case GMSL_COMMAND_UPDATE_BOOT_FIRMWARE:
+        partition_size = 0x8000;
+        break;
+    case GMSL_COMMAND_UPDATE_CFG_PARTITION:
+        partition_size = 0xc0000;
+        break;
+    case GMSL_COMMAND_UPDATE_CALIB_PARTITION:
+    case GMSL_COMMAND_UPDATE_USERDATA_PARTITION:
+        partition_size = 0x2000;
+        break;
+    case GMSL_COMMAND_UPDATE_USERSET_PARTITION:
+        partition_size = 0x800;
+        break;
+    default:
+        throw std::invalid_argument("unsupported update file opcode");
+    }
+    if (total_size == 0)
+        throw std::invalid_argument("update file is empty: " + path);
+    if (offset >= partition_size || total_size > partition_size - offset)
+        throw std::invalid_argument(std::string(opcode_name(opcode)) +
+                                    " range exceeds partition boundary: offset=" + std::to_string(offset) +
+                                    ", file_size=" + std::to_string(total_size) +
+                                    ", partition_size=" + std::to_string(partition_size) + " bytes");
+    if (opcode == GMSL_COMMAND_UPDATE_CALIB_PARTITION)
+        execute(GMSL_COMMAND_ERASE_CALIB_PARTITION, {}, false, false);
+    if (opcode == GMSL_COMMAND_UPDATE_USERSET_PARTITION)
+        execute(GMSL_COMMAND_ERASE_USERSET_PARTITION, {slot.value()}, false, false);
     const auto started = std::chrono::steady_clock::now();
     print_section(label);
     print_field("buffer_mode") << (use_buffer_mode ? "enabled" : "disabled") << '\n';
-    print_field("buffer_size") << 4096 << '\n';
+    print_field("buffer_size") << 8192 << '\n';
     print_field("chunk_size") << chunk_size << " bytes\n";
     std::vector<std::uint8_t> data(chunk_size);
     std::size_t total = 0;
@@ -320,7 +352,6 @@ bool PartitionCommandGroup::try_run(std::string_view name_view, const std::vecto
         data.resize(16, 0);
         const auto path = (std::filesystem::temp_directory_path() / "gm86x-sn.bin").string();
         write_entries(path, {{0xd8, data}});
-        execute(GMSL_COMMAND_ERASE_CALIB_PARTITION, {}, false, false);
         update_file(GMSL_COMMAND_UPDATE_CALIB_PARTITION, path, 8188);
         std::filesystem::remove(path);
         return true;
@@ -394,10 +425,6 @@ bool PartitionCommandGroup::try_run(std::string_view name_view, const std::vecto
             std::optional<std::uint8_t> slot;
             if (user)
                 slot = userset_slot(args[0]);
-            if (partition == "calib")
-                execute(GMSL_COMMAND_ERASE_CALIB_PARTITION, {}, false, false); //erase-calib
-            if (user)
-                execute(GMSL_COMMAND_ERASE_USERSET_PARTITION, {*slot}, false, false); //erase-userset
             update_file(opcode, args[file_index], chunk_size, offset, prefix, slot, name, context_.buffer_updates.value_or(true));
             return true;
         }

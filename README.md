@@ -17,6 +17,19 @@ cmake -S . -B build_pc -DCMAKE_BUILD_TYPE=Release
 cmake --build build_pc
 ```
 
+File update commands validate the file size and start offset before sending any
+erase or write request. Empty files are rejected. Out-of-range errors include
+the offset, file size, and partition capacity.
+
+| Command | Capacity |
+| --- | --- |
+| `update-sys-file` | 128 KiB |
+| `update-boot-file` | 32 KiB |
+| `update-cfg-file` | 768 KiB |
+| `update-calib-file` | 8 KiB |
+| `update-userdata-file` | 8 KiB |
+| `update-userset-file` | 2 KiB per slot |
+
 For Windows, install `zlib:x64-windows-static-md` using vcpkg and configure CMake
 with its toolchain file and `-DVCPKG_TARGET_TRIPLET=x64-windows-static-md`,
 as in [the CI workflow](.github/workflows/build.yml).
