@@ -1,6 +1,8 @@
 #include "protocol.hpp"
 #include "bytes.hpp"
 #include <algorithm>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
 #include <thread>
 
@@ -59,10 +61,25 @@ Response ProtocolClient::receive() {
 
 Response ProtocolClient::command(std::uint8_t sequence, std::uint8_t opcode, const std::vector<std::uint8_t> &payload) {
     send(sequence, opcode, payload);
-    auto response = receive();
-    if (response.sequence != sequence || response.opcode != opcode)
-        throw std::runtime_error("response sequence/opcode mismatch");
-    return response;
+    constexpr std::size_t max_attempts = 3;
+    std::ostringstream mismatch_details;
+    for (std::size_t attempt = 1; attempt <= max_attempts; ++attempt) {
+        auto response = receive();
+        if (response.sequence == sequence && response.opcode == opcode)
+            return response;
+
+        if (attempt > 1)
+            mismatch_details << "; ";
+        mismatch_details << "attempt " << attempt << ": sequence=0x" << std::hex << std::setw(2)
+                         << std::setfill('0') << static_cast<unsigned>(response.sequence) << ", opcode=0x"
+                         << std::setw(2) << static_cast<unsigned>(response.opcode);
+    }
+
+    std::ostringstream error;
+    error << "response sequence/opcode mismatch after " << max_attempts << " attempts: expected sequence=0x"
+          << std::hex << std::setw(2) << std::setfill('0') << static_cast<unsigned>(sequence) << ", opcode=0x"
+          << std::setw(2) << static_cast<unsigned>(opcode) << "; received " << mismatch_details.str();
+    throw std::runtime_error(error.str());
 }
 
 std::vector<std::uint8_t> ProtocolClient::raw_read(std::uint8_t reg, std::size_t length) {
