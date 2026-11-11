@@ -2,6 +2,19 @@
 
 The I2C and UVC tools share the same command implementation.
 
+## Linux I2C locking
+
+The I2C tool acquires an exclusive, nonblocking `flock(LOCK_EX | LOCK_NB)` on
+the opened `/dev/i2c-*` device before any transfer and holds it for the entire
+command, including file updates. If locking fails, the command exits immediately
+with an error identifying the bus and the reason. Closing the device releases
+the lock automatically.
+
+This is an advisory, bus-wide lock: other programs must use the same locking
+convention. It does not prevent access by programs that ignore the lock or by
+kernel drivers. Stop conflicting camera applications/services before updating
+firmware.
+
 ## Building
 
 CMake 3.16+ and a C++20 compiler are required. zlib is optional.

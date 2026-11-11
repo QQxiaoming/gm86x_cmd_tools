@@ -5,6 +5,7 @@
 #include <linux/i2c-dev.h>
 #include <linux/i2c.h>
 #include <stdexcept>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -30,9 +31,16 @@ std::string LinuxI2cTransport::device_path(const std::string &bus) {
 }
 
 LinuxI2cTransport::LinuxI2cTransport(const std::string &bus, std::uint8_t address) : fd_(-1), address_(address) {
-    fd_ = open(device_path(bus).c_str(), O_RDWR | O_CLOEXEC);
+    const auto path = device_path(bus);
+    fd_ = open(path.c_str(), O_RDWR | O_CLOEXEC);
     if (fd_ < 0)
         throw std::runtime_error(std::string("cannot open I2C bus: ") + std::strerror(errno));
+    if (flock(fd_, LOCK_EX | LOCK_NB) < 0) {
+        const auto error = errno;
+        close(fd_);
+        fd_ = -1;
+        throw std::runtime_error("cannot exclusively lock I2C bus " + path + ": " + std::strerror(error));
+    }
 }
 
 LinuxI2cTransport::~LinuxI2cTransport() {
