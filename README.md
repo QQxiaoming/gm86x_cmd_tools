@@ -30,6 +30,24 @@ cmake -S . -B build_pc -DCMAKE_BUILD_TYPE=Release
 cmake --build build_pc
 ```
 
+The build produces the existing full tools and customer upgrade-only tools:
+
+| Platform | Full tool | Upgrade-only tool |
+| --- | --- | --- |
+| Linux I2C | `gm86x_cmd_i2c_tools` | `upgrade/i2c/gm89x_upgrade_tool` |
+| Linux UVC | `gm86x_cmd_uvc_tools` | `upgrade/uvc/gm89x_upgrade_tool` |
+| Windows UVC | `gm86x_cmd_uvc_tools.exe` | `upgrade/uvc/Release/gm89x_upgrade_tool.exe` (Release configuration) |
+
+Paths are relative to the build directory; Linux UVC requires libusb as above.
+The upgrade-only tool supports the commands used by the GMSL upgrade control XML:
+`low-power-mode`, `update-sys-file`, `update-cfg-file`,
+`update-boot-file`, `erase-calib`, `format-userdata`, `erase-userset`, and
+`mcu-reset`, plus the identification commands `read-sn` and `get-hw-info`.
+Other commands, including raw and offline commands, are rejected
+before connecting to a device. Connection options and update behavior match the
+full tool. Run `ctest --test-dir build_pc --output-on-failure` to test the
+upgrade command selection.
+
 File update commands validate the file size and start offset before sending any
 erase or write request. Empty files are rejected. Out-of-range errors include
 the offset, file size, and partition capacity.

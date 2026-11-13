@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -264,9 +265,11 @@ void CommandGroup::print_transfer_progress(std::size_t completed, std::size_t to
 
 CommandDispatcher::CommandDispatcher(CommandContext &context) : context_(context) {
     register_group(std::make_unique<detail::BasicCommandGroup>(context));
+#ifndef GM86X_UPGRADE_ONLY
     register_group(std::make_unique<detail::PostProcessorCommandGroup>(context));
     register_group(std::make_unique<detail::GigeCommandGroup>(context));
     register_group(std::make_unique<detail::RegisterCommandGroup>(context));
+#endif
     register_group(std::make_unique<detail::PartitionCommandGroup>(context));
 }
 
@@ -275,6 +278,7 @@ void CommandDispatcher::register_group(std::unique_ptr<CommandGroup> group) {
 }
 
 int CommandDispatcher::run(std::string_view name, const std::vector<std::string> &args) {
+    validate_command(name);
     for (const auto &group : groups_) {
         if (group->try_run(name, args))
             return 0;
@@ -282,11 +286,62 @@ int CommandDispatcher::run(std::string_view name, const std::vector<std::string>
     throw std::invalid_argument("unknown command: " + std::string(name));
 }
 
+void CommandDispatcher::validate_command(std::string_view name) {
+#ifdef GM86X_UPGRADE_ONLY
+    constexpr std::string_view allowed[] = {
+        "low-power-mode", "update-sys-file", "update-cfg-file", "update-boot-file",
+        "erase-calib", "format-userdata", "erase-userset", "mcu-reset",
+        "read-sn", "get-hw-info"
+    };
+    if (std::find(std::begin(allowed), std::end(allowed), name) == std::end(allowed))
+        throw std::invalid_argument("unknown command: " + std::string(name));
+#else
+    (void)name;
+#endif
+}
+
 bool CommandDispatcher::run_offline(std::string_view name, const std::vector<std::string> &args) {
+#ifdef GM86X_UPGRADE_ONLY
+    validate_command(name);
+    (void)args;
+    return false;
+#else
     return detail::RegisterCommandGroup::try_run_offline(name, args);
+#endif
 }
 
 void CommandDispatcher::print_help(const std::string &exeName) {
+#ifdef GM86X_UPGRADE_ONLY
+    std::cout << R"(
+    -r, --retries <count>    poll retries, default 1000
+)";
+#ifdef _WIN32
+    std::cout << R"(    -t, --interval <sec>     poll interval, default 0.005
+)";
+#else
+    std::cout << R"(    -i, --interval <sec>     poll interval, default 0.005
+)";
+#endif
+    std::cout << R"(
+    --seq <hex>              request sequence, default 01
+    --buffer-updates <0|1>   override buffer mode for update commands
+    --end-update             mark the following update chunk as the final chunk
+    -h, --help               show this help
+
+Commands:
+    low-power-mode [0|1]
+    update-sys-file <bin_file> [start_offset32] [chunk_size]
+    update-cfg-file <bin_file> [start_offset32] [chunk_size]
+    update-boot-file <password32> <bin_file> [start_offset32] [chunk_size]
+    erase-calib
+    format-userdata
+    erase-userset <slot|all>
+    mcu-reset
+    read-sn
+    get-hw-info
+)";
+    (void)exeName;
+#else
     std::cout << R"(
     -r, --retries <count>    poll retries, default 1000
     -i, --interval <sec>     poll interval, default 0.005
@@ -468,6 +523,7 @@ Examples:
     )" << exeName << R"( update-sys-file sys.bin
     )" << exeName << R"( update-cfg-file cfg.bin
 )";
+#endif
 }
 
 } // namespace gm86x

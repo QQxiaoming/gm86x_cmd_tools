@@ -41,7 +41,7 @@ int main(int argc, char **argv) {
             if (option == "--")
                 break;
             if (option == "-h" || option == "--help") {
-                gm86x::CommandDispatcher::print_help(gm86x::executable_name(argv[0]));
+                print_help(argv[0]);
                 return 0;
             }
             if (option == "-V" || option == "--version") {

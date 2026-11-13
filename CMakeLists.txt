@@ -88,6 +88,27 @@ if(GM86X_HAS_ZLIB)
 endif()
 gm86x_enable_warnings(gm86x_core)
 
+add_library(gm89x_upgrade_core
+    core/src/commands/basic_commands.cpp
+    core/src/commands/partition_commands.cpp
+    core/src/commands.cpp
+    core/src/bytes.cpp
+    core/src/protocol.cpp
+)
+target_include_directories(gm89x_upgrade_core PUBLIC core/include)
+target_compile_definitions(gm89x_upgrade_core PRIVATE GM86X_UPGRADE_ONLY)
+target_link_libraries(gm89x_upgrade_core PRIVATE percipio_regaddr)
+gm86x_enable_warnings(gm89x_upgrade_core)
+
+function(gm89x_configure_upgrade_tool target transport)
+    gm86x_configure_build_info(${target})
+    target_link_libraries(${target} PRIVATE gm89x_upgrade_core)
+    set_target_properties(${target} PROPERTIES
+        OUTPUT_NAME "gm89x_upgrade_tool"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/upgrade/${transport}")
+    gm86x_enable_warnings(${target})
+endfunction()
+
 if(WIN32)
     add_subdirectory(windows_uvc/libusb_win)
 
@@ -101,6 +122,15 @@ if(WIN32)
     libusb gm86x_core setupapi advapi32)
 	target_compile_definitions(gm86x_cmd_uvc_tools PRIVATE NOMINMAX)
 	gm86x_enable_warnings(gm86x_cmd_uvc_tools)
+
+    add_executable(gm89x_upgrade_uvc
+        windows_uvc/windows_usb_xu.cpp
+        windows_uvc/main.cpp)
+    gm89x_configure_upgrade_tool(gm89x_upgrade_uvc uvc)
+    target_include_directories(gm89x_upgrade_uvc PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/windows_uvc/libusb_win)
+    target_link_libraries(gm89x_upgrade_uvc PRIVATE libusb setupapi advapi32)
+    target_compile_definitions(gm89x_upgrade_uvc PRIVATE NOMINMAX)
 else()
     add_executable(gm86x_cmd_i2c_tools 
         linux_i2c/linux_i2c.cpp
@@ -109,6 +139,12 @@ else()
     gm86x_configure_build_info(gm86x_cmd_i2c_tools)
     target_link_libraries(gm86x_cmd_i2c_tools PRIVATE gm86x_core)
     gm86x_enable_warnings(gm86x_cmd_i2c_tools)
+
+    add_executable(gm89x_upgrade_i2c
+        linux_i2c/linux_i2c.cpp
+        linux_i2c/media_discovery.cpp
+        linux_i2c/main.cpp)
+    gm89x_configure_upgrade_tool(gm89x_upgrade_i2c i2c)
 
     find_package(PkgConfig)
     if(PkgConfig_FOUND)
@@ -141,6 +177,12 @@ else()
             gm86x_configure_build_info(gm86x_cmd_uvc_tools)
             target_link_libraries(gm86x_cmd_uvc_tools PRIVATE gm86x_core PkgConfig::LIBUSB)
             gm86x_enable_warnings(gm86x_cmd_uvc_tools)
+            add_executable(gm89x_upgrade_uvc
+                linux_uvc/linux_usb_xu.cpp
+                linux_uvc/usb_discovery.cpp
+                linux_uvc/main.cpp)
+            gm89x_configure_upgrade_tool(gm89x_upgrade_uvc uvc)
+            target_link_libraries(gm89x_upgrade_uvc PRIVATE PkgConfig::LIBUSB)
         else()
             message(STATUS "libusb-1.0 not available for '${GM86X_CXX_TARGET_TRIPLE}', skipping gm86x_cmd_uvc_tools (host-only tool)")
         endif()

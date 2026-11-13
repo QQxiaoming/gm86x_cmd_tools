@@ -451,6 +451,8 @@ WatermarkControl_SupportInq_Bit
 AccelFrameTransformed_SupportInq_Bit
 //Gyro IMU data correction post process function
 GyroFrameTransformed_SupportInq_Bit
+//IMU support inquiry
+IMUSupportInq_Bit
 
 DeviceStreamAsyncInq_RegAddr,struct,4,,DeviceCategory_RegAddr,RO,Device Stream Async Mode
 StreamAsyncOffSupportInq_Bit,bit,0
@@ -818,6 +820,8 @@ EventNotification_RegAddr,integer,4
 TestEventGenerate_RegAddr,integer,4,0xF20000
 TestEventMode_RegAddr,integer,4
 
+//---------------IMU Control Register Address -------------------//
+IMUSampleRate_RegAddr,integer,4,0xF30000
 
 TimeSyncTypeNone,integer,4,0
 TimeSyncTypeHost,integer,4,1
@@ -1108,6 +1112,17 @@ YCbCr420_8_YY_CrCb_Semiplanar_Inq_Bit
 JPEG_Inq_Bit
 //TofIR_FourGroup_Mono16
 TofIR_FourGroup_Mono16_Inq_Bit
+
+//PFNC_Mono10     - 0x01100003  - TYPixelFormatPFNCMono10
+PFNC_Mono10_Inq_Bit
+//PFNC_BayerBG10  - 0x0110000F  - TYPixelFormatPFNCBayerBGGR10
+PFNC_BayerBG10_Inq_Bit
+//PFNC_BayerGB10  - 0x0110000E  - TYPixelFormatPFNCBayerGBRG10
+PFNC_BayerGB10_Inq_Bit
+//PFNC_BayerGR10  - 0x0110000C  - TYPixelFormatPFNCBayerGRBG10
+PFNC_BayerGR10_Inq_Bit
+//PFNC_BayerRG10  - 0x0110000D  - TYPixelFormatPFNCBayerRGGB10
+PFNC_BayerRG10_Inq_Bit
 
 //stream format
 StreamPixelFormat_RegAddr,integer,4
