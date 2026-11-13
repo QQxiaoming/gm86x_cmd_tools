@@ -1,4 +1,5 @@
 #include "bytes.hpp"
+#include "cli.hpp"
 #include <gm86x/build_info.hpp>
 #include "commands.hpp"
 #include "media_discovery.hpp"
@@ -17,16 +18,27 @@ Global options:
     -V, --version            print version and build information
     -b, --bus <index>        I2C bus index, default 9
     -a, --addr <7bit_hex>    I2C 7-bit address, default 0x1a
+    --sn <serial>            select by camera serial number
+    --list-devices           list candidate devices and their camera serial numbers
     -s, --scan <0|1>         resolve I2C bus/address from /dev/media*)";
 	gm86x::CommandDispatcher::print_help(name);
 }
 
 int main(int argc, char **argv) {
     try {
+        auto normalized = gm86x::normalize_global_options(
+            std::vector<std::string>(argv, argv + argc), gm86x::CliTransport::I2c);
+        std::vector<char *> normalized_argv;
+        for (auto &arg : normalized)
+            normalized_argv.push_back(arg.data());
+        argc = static_cast<int>(normalized_argv.size());
+        argv = normalized_argv.data();
         std::string bus = "9";
         std::uint8_t address = 0x1a;
         std::uint8_t sequence = 1;
         bool scan = true;
+        bool list_devices = false;
+        std::optional<std::string> serial;
         std::optional<bool> buffer_updates;
         bool end_update = false;
         std::size_t retries = 1000;
@@ -48,7 +60,11 @@ int main(int argc, char **argv) {
                 gm86x::print_build_info(argv[0]);
                 return 0;
             }
-            if (option == "-s" || option == "--scan") {
+            if (option == "--list-devices") {
+                list_devices = true;
+            } else if (option == "--sn" && index < argc) {
+                gm86x::set_camera_serial_option(serial, argv[index++]);
+            } else if (option == "-s" || option == "--scan") {
                 if (index >= argc || (std::string(argv[index]) != "0" && std::string(argv[index]) != "1"))
                     throw std::invalid_argument(option + " requires <0|1>");
                 scan = std::string(argv[index++]) == "1";
@@ -76,15 +92,52 @@ int main(int argc, char **argv) {
             } else
                 throw std::invalid_argument("unknown or incomplete option: " + option);
         }
+        const auto device_label = [](const gm86x::DeviceAddress &device) {
+            return "I2C bus " + device.bus + " address " + std::to_string(device.address) +
+                   (device.media_device.empty() ? "" : " media " + device.media_device);
+        };
+        if (list_devices) {
+            if (index < argc || serial)
+                throw std::invalid_argument("--list-devices cannot be combined with a command or --sn");
+            const auto candidates = scan ? gm86x::discover_devices()
+                                         : std::vector<gm86x::DeviceAddress>{{bus, address, {}}};
+            std::vector<std::string> labels;
+            for (const auto &candidate : candidates)
+                labels.push_back(device_label(candidate));
+            const auto devices = gm86x::scan_camera_devices(labels, [&](std::size_t i) {
+                gm86x::LinuxI2cTransport candidate(candidates[i].bus, candidates[i].address);
+                gm86x::ProtocolClient client(candidate);
+                client.set_polling(retries, interval);
+                return gm86x::read_camera_serial(client, sequence);
+            });
+            return gm86x::print_camera_devices(std::cout, devices) ? 0 : 1;
+        }
         if (index >= argc)
             throw std::invalid_argument("missing command");
         std::vector<std::string> args;
         for (int i = index + 1; i < argc; ++i)
             args.emplace_back(argv[i]);
-        if (gm86x::CommandDispatcher::run_offline(argv[index], args))
+        if (gm86x::CommandDispatcher::run_offline(argv[index], args)) {
+            if (serial)
+                throw std::invalid_argument("--sn cannot be used with an offline command");
             return 0;
+        }
         if (scan) {
-            const auto found = gm86x::discover_device();
+            gm86x::DeviceAddress found;
+            if (serial) {
+                const auto candidates = gm86x::discover_devices();
+                std::vector<std::string> labels;
+                for (const auto &candidate : candidates)
+                    labels.push_back(device_label(candidate));
+                const auto selected = gm86x::select_camera_by_serial(labels, *serial, [&](std::size_t i) {
+                    gm86x::LinuxI2cTransport candidate(candidates[i].bus, candidates[i].address);
+                    gm86x::ProtocolClient client(candidate);
+                    client.set_polling(retries, interval);
+                    return gm86x::read_camera_serial(client, sequence);
+                });
+                found = candidates[selected];
+            } else
+                found = gm86x::discover_device();
             bus = found.bus;
             address = found.address;
             if (std::string(argv[index]) == "gige-get-xml" && args.empty()) {
@@ -99,6 +152,13 @@ int main(int argc, char **argv) {
         gm86x::LinuxI2cTransport transport(bus, address);
         gm86x::ProtocolClient client(transport);
         client.set_polling(retries, interval);
+        if (serial) {
+            if (scan)
+                gm86x::verify_camera_serial(client, sequence, *serial);
+            else
+                gm86x::select_camera_by_serial({device_label({bus, address, {}})}, *serial,
+                                               [&](std::size_t) { return gm86x::read_camera_serial(client, sequence); });
+        }
         gm86x::CommandContext context{client, sequence, buffer_updates, end_update};
         gm86x::CommandDispatcher dispatcher(context);
         return dispatcher.run(argv[index], args);

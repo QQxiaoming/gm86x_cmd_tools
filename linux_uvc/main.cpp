@@ -1,5 +1,6 @@
 
 #include "bytes.hpp"
+#include "cli.hpp"
 #include "commands.hpp"
 #include <gm86x/build_info.hpp>
 #include "linux_usb_xu.hpp"
@@ -27,6 +28,9 @@ Global options:
     -v, --vid <hex>          USB vendor id, default 0x2ac1
     -p, --pid <hex>          USB product id, default 0xfd00
     -n, --index <decimal>    matching device index, default 0
+    --sn <serial>            select by camera serial number
+                             exclusive with --index
+    --list-devices           list candidate devices and their camera serial numbers
 
 Talks to the UVC extension unit directly via libusb control transfers
 (bypassing the uvcvideo driver's XU control size limit). UVC I2C_FORWARD
@@ -37,9 +41,19 @@ uses fixed XU Control Selector 0x05.
 
 int main(int argc, char **argv) {
 	try {
+		auto normalized = gm86x::normalize_global_options(
+			std::vector<std::string>(argv, argv + argc), gm86x::CliTransport::LinuxUvc);
+		std::vector<char *> normalized_argv;
+		for (auto &arg : normalized)
+			normalized_argv.push_back(arg.data());
+		argc = static_cast<int>(normalized_argv.size());
+		argv = normalized_argv.data();
 		std::uint16_t vendor_id = 0x2ac1;
 		std::uint16_t product_id = 0xfd00;
 		std::size_t device_index = 0;
+		bool index_set = false;
+		bool list_devices = false;
+		std::optional<std::string> serial;
 		std::uint8_t sequence = 1;
 		std::optional<bool> buffer_updates;
 		bool end_update = false;
@@ -62,12 +76,18 @@ int main(int argc, char **argv) {
 				gm86x::print_build_info(argv[0]);
 				return 0;
 			}
-			if ((option == "-v" || option == "--vid") && index < argc)
+			if (option == "--list-devices")
+				list_devices = true;
+			else if ((option == "-v" || option == "--vid") && index < argc)
 				vendor_id = gm86x::parse_u16(argv[index++]);
 			else if ((option == "-p" || option == "--pid") && index < argc)
 				product_id = gm86x::parse_u16(argv[index++]);
-			else if ((option == "-n" || option == "--index") && index < argc)
+			else if ((option == "-n" || option == "--index") && index < argc) {
 				device_index = gm86x::parse_u32(argv[index++]);
+				index_set = true;
+			} else if (option == "--sn" && index < argc) {
+				gm86x::set_camera_serial_option(serial, argv[index++]);
+			}
 			else if (option == "--buffer-updates") {
 				if (index >= argc || (std::string(argv[index]) != "0" && std::string(argv[index]) != "1"))
 					throw std::invalid_argument("--buffer-updates requires <0|1>");
@@ -88,15 +108,48 @@ int main(int argc, char **argv) {
 			} else
 				throw std::invalid_argument("unknown or incomplete option: " + option);
 		}
-		if (index >= argc)
+		if (list_devices && (index < argc || serial || index_set))
+			throw std::invalid_argument("--list-devices cannot be combined with a command, --sn, or --index");
+		if (!list_devices && index >= argc)
 			throw std::invalid_argument("missing command");
 		std::vector<std::string> args;
 		for (int i = index + 1; i < argc; ++i)
 			args.emplace_back(argv[i]);
-		if (gm86x::CommandDispatcher::run_offline(argv[index], args))
+		if (serial && index_set)
+			throw std::invalid_argument("--sn cannot be combined with --index");
+		if (!list_devices && gm86x::CommandDispatcher::run_offline(argv[index], args)) {
+			if (serial)
+				throw std::invalid_argument("--sn cannot be used with an offline command");
 			return 0;
+		}
 
-		const auto target = gm86x::discover_usb_xu_target(vendor_id, product_id, device_index);
+		const auto targets = gm86x::discover_usb_xu_targets(vendor_id, product_id);
+		std::vector<std::string> labels;
+		for (std::size_t i = 0; i < targets.size(); ++i)
+			labels.push_back("USB index " + std::to_string(i) +
+							 " bus " + std::to_string(targets[i].bus_number) +
+							 " address " + std::to_string(targets[i].device_address));
+		const auto read_serial = [&](std::size_t i) {
+			const auto &candidate = targets[i];
+			if (!candidate.target)
+				throw std::runtime_error(candidate.error.empty() ? "UVC extension unit unavailable" : candidate.error);
+			const auto &target = *candidate.target;
+			gm86x::LinuxUsbXuTransport transport(target, target.extension_unit_id, i2c_forward_selector);
+			gm86x::ProtocolClient client(transport);
+			client.set_polling(retries, interval);
+			return gm86x::read_camera_serial(client, sequence);
+		};
+		if (list_devices)
+			return gm86x::print_camera_devices(std::cout, gm86x::scan_camera_devices(labels, read_serial)) ? 0 : 1;
+		if (serial) {
+			device_index = gm86x::select_camera_by_serial(labels, *serial, read_serial);
+		} else if (device_index >= targets.size()) {
+			gm86x::print_camera_devices(std::cerr, gm86x::scan_camera_devices(labels, read_serial));
+			throw std::runtime_error("matching USB device index out of range: " + std::to_string(device_index));
+		}
+		if (!targets[device_index].target)
+			throw std::runtime_error("cannot resolve " + labels[device_index] + ": " + targets[device_index].error);
+		const auto target = *targets[device_index].target;
 		const std::uint8_t unit = target.extension_unit_id;
 		const bool print_xml = std::string(argv[index]) == "gige-get-xml" && args.empty();
 		std::fprintf(print_xml ? stderr : stdout, "Discovered USB XU target: vendor_id=0x%04x, product_id=0x%04x, bus_number=%u, device_address=%u, control_interface=%u, extension_unit_id=%u\n",
@@ -104,6 +157,8 @@ int main(int argc, char **argv) {
 		gm86x::LinuxUsbXuTransport transport(target, unit, i2c_forward_selector);
 		gm86x::ProtocolClient client(transport);
 		client.set_polling(retries, interval);
+		if (serial)
+			gm86x::verify_camera_serial(client, sequence, *serial);
 		gm86x::CommandContext context{client, sequence, buffer_updates, end_update};
 		context.max_control_transfer_size = max_chunk_size;
 		context.max_response_payload_size = max_chunk_size;

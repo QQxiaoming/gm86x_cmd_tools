@@ -11,6 +11,8 @@ struct libusb_device_handle;
 
 namespace gm86x {
 
+std::size_t count_usb_xu_targets(std::uint16_t vendor_id, std::uint16_t product_id);
+
 class WindowsUsbXuTransport final : public I2cTransport {
 public:
     WindowsUsbXuTransport(std::uint16_t vendor_id, std::uint16_t product_id,

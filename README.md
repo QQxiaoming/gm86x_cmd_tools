@@ -15,6 +15,34 @@ convention. It does not prevent access by programs that ignore the lock or by
 kernel drivers. Stop conflicting camera applications/services before updating
 firmware.
 
+## Selecting a camera by serial number
+
+Both full and upgrade-only tools accept global options before or after the command.
+Use `--` after the command to treat the remaining arguments literally.
+For example, `--sn <serial>` selects a camera by serial number.
+It matches the camera serial returned by `read-sn`, exactly and case-sensitively,
+not the USB descriptor serial. For example:
+
+```sh
+gm89x_upgrade_tool --sn 207000160583 get-hw-info
+gm89x_upgrade_tool get-hw-info --sn 207000160583
+gm89x_upgrade_tool --list-devices
+```
+
+I2C scans all discovered GM800 devices; with `--scan 0`, it verifies the
+manually specified bus and address instead. UVC scans devices matching the
+configured VID/PID; `--sn` and an explicit `--index` cannot be combined.
+`--list-devices` lists candidates with their camera serial numbers and
+I2C bus/address or USB index; it cannot be combined with a command, `--sn`,
+or a UVC `--index`. With I2C `--scan 0`, it lists the specified bus/address only.
+Unreadable candidates are listed with an error and cause a nonzero exit.
+All candidates must be readable. No match, duplicate matches, or a read failure
+aborts before the command executes; an unmatched serial or USB index prints the
+candidate list to stderr. The selected device is reopened and its
+serial verified again before the command; avoid connecting or disconnecting
+devices during selection. Offline commands cannot be combined with `--sn`.
+Without `--sn`, existing device selection is unchanged.
+
 ## Building
 
 CMake 3.16+ and a C++20 compiler are required. zlib is optional.

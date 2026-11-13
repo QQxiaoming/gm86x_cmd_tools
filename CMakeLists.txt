@@ -10,6 +10,7 @@ execute_process(
 if(NOT GM86X_GIT_COMMIT)
     set(GM86X_GIT_COMMIT "unknown")
 endif()
+
 execute_process(
     COMMAND git -C "${CMAKE_CURRENT_SOURCE_DIR}" describe --tags --abbrev=0
     OUTPUT_VARIABLE PROJECT_VERSION
@@ -70,6 +71,7 @@ if(NOT GM86X_HAS_ZLIB)
 endif()
 
 add_library(gm86x_core
+    core/src/cli.cpp
     core/src/commands/basic_commands.cpp
     core/src/commands/post_processor_commands.cpp
     core/src/commands/gige_commands.cpp
@@ -89,6 +91,7 @@ endif()
 gm86x_enable_warnings(gm86x_core)
 
 add_library(gm89x_upgrade_core
+    core/src/cli.cpp
     core/src/commands/basic_commands.cpp
     core/src/commands/partition_commands.cpp
     core/src/commands.cpp

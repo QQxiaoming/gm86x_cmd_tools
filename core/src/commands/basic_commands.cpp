@@ -454,8 +454,7 @@ bool BasicCommandGroup::try_run(std::string_view name_view, const std::vector<st
     }
     if (name == "get-hw-info") {
         require_args(args, 0, "get-hw-info takes no arguments");
-        auto payload = le32(0xd8);
-        append_to(payload, le16(128));
+        auto payload = camera_serial_request();
         auto response = execute(GMSL_COMMAND_GIGE_CAM_READ_REGISTER, payload,false,false);
         if (response.status != 0)
             throw std::runtime_error("SN read failed");

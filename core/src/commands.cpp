@@ -344,7 +344,15 @@ Commands:
 #else
     std::cout << R"(
     -r, --retries <count>    poll retries, default 1000
-    -i, --interval <sec>     poll interval, default 0.005
+)";
+#ifdef _WIN32
+    std::cout << R"(    -t, --interval <sec>     poll interval, default 0.005
+)";
+#else
+    std::cout << R"(    -i, --interval <sec>     poll interval, default 0.005
+)";
+#endif
+    std::cout << R"(
     --seq <hex>              request sequence, default 01
     --buffer-updates <0|1>   override buffer mode for update commands
     --end-update             mark the following update chunk as the final chunk
@@ -483,8 +491,7 @@ Notes:
     - Non-zero device or post-processor command status is reported as an error and exits non-zero.
     - de100-dump-registers reads the embedded documented DE100 register list; use
       --list-only to show the filtered list without connecting to a device.
-      Global connection options such as --bus, --addr, --seq, --retries, and --interval
-      are specified before the command.
+      Global options can be specified before or after the command.
     - Userset slots for write/update/erase commands are 0..128.
     - --buffer-updates 1 sets offset bit31; --buffer-updates 0 clears it.
     - Without --buffer-updates, file update commands use their default buffer mode.

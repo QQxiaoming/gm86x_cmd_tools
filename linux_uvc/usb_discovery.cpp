@@ -128,16 +128,7 @@ bool find_extension_unit(libusb_device *device, UsbXuTarget &target) {
 
 } // namespace
 
-UsbXuTarget discover_usb_xu_target(std::uint16_t vendor_id, std::uint16_t product_id,
-								   std::size_t device_index) {
-	const auto candidates = find_video_usb_devices(vendor_id, product_id);
-	if (candidates.empty())
-		throw std::runtime_error("no V4L2 USB device found matching the requested vendor and product IDs");
-	if (device_index >= candidates.size())
-		throw std::runtime_error("matching USB device index out of range: " + std::to_string(device_index) +
-								 " (found " + std::to_string(candidates.size()) + ")");
-
-	const auto &candidate = candidates[device_index];
+static UsbXuTarget resolve_usb_xu_target(const UsbDeviceCandidate &candidate, std::size_t device_index) {
 	const fs::path &usb_device_dir = candidate.directory;
 	UsbXuTarget target{};
 	target.vendor_id = static_cast<std::uint16_t>(read_attr(usb_device_dir / "idVendor", 16));
@@ -172,6 +163,33 @@ UsbXuTarget discover_usb_xu_target(std::uint16_t vendor_id, std::uint16_t produc
 								 std::to_string(device_index));
 
 	return target;
+}
+
+UsbXuTarget discover_usb_xu_target(std::uint16_t vendor_id, std::uint16_t product_id,
+								   std::size_t device_index) {
+	const auto candidates = find_video_usb_devices(vendor_id, product_id);
+	if (candidates.empty())
+		throw std::runtime_error("no V4L2 USB device found matching the requested vendor and product IDs");
+	if (device_index >= candidates.size())
+		throw std::runtime_error("matching USB device index out of range: " + std::to_string(device_index) +
+								 " (found " + std::to_string(candidates.size()) + ")");
+	return resolve_usb_xu_target(candidates[device_index], device_index);
+}
+
+std::vector<UsbXuCandidate> discover_usb_xu_targets(std::uint16_t vendor_id, std::uint16_t product_id) {
+	const auto candidates = find_video_usb_devices(vendor_id, product_id);
+	std::vector<UsbXuCandidate> targets;
+	targets.reserve(candidates.size());
+	for (std::size_t i = 0; i < candidates.size(); ++i) {
+		UsbXuCandidate target{candidates[i].bus_number, candidates[i].device_address, std::nullopt, {}};
+		try {
+			target.target = resolve_usb_xu_target(candidates[i], i);
+		} catch (const std::exception &error) {
+			target.error = error.what();
+		}
+		targets.push_back(std::move(target));
+	}
+	return targets;
 }
 
 } // namespace gm86x

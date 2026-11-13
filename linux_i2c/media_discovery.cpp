@@ -4,11 +4,14 @@
 #include <regex>
 #include <stdexcept>
 #include <fstream>
+#include <set>
 
 namespace gm86x {
 
-DeviceAddress discover_device() {
+static std::vector<DeviceAddress> find_devices(bool first_only) {
     const std::regex id_pattern(R"(([0-9]+)-([0-9a-fA-F]+))");
+    std::vector<DeviceAddress> devices;
+    std::set<std::pair<std::string, std::uint8_t>> seen;
     
     // 1. 换个思路：先通过必然存在的 video4linux 类别寻找子设备名称
     const std::filesystem::path v4l_class_path("/sys/class/video4linux");
@@ -59,16 +62,31 @@ DeviceAddress discover_device() {
                     }
                 }
 
-                return {
+                DeviceAddress found{
                     prefix,
                     static_cast<std::uint8_t>(suffix == "0066" ? 0x1a : 0x1b),
                     dev_path // 这里动态返回了它所属的 /dev/mediaX
                 };
+                if (seen.emplace(found.bus, found.address).second) {
+                    devices.push_back(std::move(found));
+                    if (first_only)
+                        return devices;
+                }
             }
         }
     }
 
-    throw std::runtime_error("no valid GM800 IR_L device found in any v4l-subdev topology");
+    if (devices.empty() && first_only)
+        throw std::runtime_error("no valid GM800 IR_L device found in any v4l-subdev topology");
+    return devices;
+}
+
+DeviceAddress discover_device() {
+    return find_devices(true).front();
+}
+
+std::vector<DeviceAddress> discover_devices() {
+    return find_devices(false);
 }
 
 } // namespace gm86x

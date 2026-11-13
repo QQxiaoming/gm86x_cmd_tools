@@ -2,6 +2,11 @@
 #include "i2c_transport.hpp"
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <optional>
+#include <ostream>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace gm86x {
@@ -41,5 +46,21 @@ class ProtocolClient {
 };
 
 const char *status_name(std::uint8_t status);
+
+std::vector<std::uint8_t> camera_serial_request();
+void set_camera_serial_option(std::optional<std::string> &serial, const std::string &value);
+std::string read_camera_serial(ProtocolClient &client, std::uint8_t sequence);
+struct CameraDeviceInfo {
+    std::string label;
+    std::string serial;
+    std::string error;
+};
+std::vector<CameraDeviceInfo> scan_camera_devices(const std::vector<std::string> &candidates,
+                                                 const std::function<std::string(std::size_t)> &read_serial);
+bool print_camera_devices(std::ostream &output, const std::vector<CameraDeviceInfo> &devices);
+std::size_t select_camera_by_serial(const std::vector<std::string> &candidates,
+                                    std::string_view serial,
+                                    const std::function<std::string(std::size_t)> &read_serial);
+void verify_camera_serial(ProtocolClient &client, std::uint8_t sequence, std::string_view expected);
 
 } // namespace gm86x

@@ -69,6 +69,33 @@ void validate_transfer_size(const std::vector<std::uint8_t> &data) {
 
 } // namespace
 
+std::size_t count_usb_xu_targets(std::uint16_t vendor_id, std::uint16_t product_id) {
+    libusb_context *context = nullptr;
+    if (libusb_init(&context) != LIBUSB_SUCCESS)
+        throw std::runtime_error("libusb_init failed");
+    libusb_device **devices = nullptr;
+    const auto count = libusb_get_device_list(context, &devices);
+    if (count < 0) {
+        libusb_exit(context);
+        throw std::runtime_error("libusb_get_device_list failed: " + usb_error(static_cast<int>(count)));
+    }
+    std::size_t matches = 0;
+    for (ssize_t i = 0; i < count; ++i) {
+        libusb_device_descriptor descriptor{};
+        const auto result = libusb_get_device_descriptor(devices[i], &descriptor);
+        if (result != LIBUSB_SUCCESS) {
+            libusb_free_device_list(devices, 1);
+            libusb_exit(context);
+            throw std::runtime_error("libusb_get_device_descriptor failed: " + usb_error(result));
+        }
+        if (descriptor.idVendor == vendor_id && descriptor.idProduct == product_id)
+            ++matches;
+    }
+    libusb_free_device_list(devices, 1);
+    libusb_exit(context);
+    return matches;
+}
+
 WindowsUsbXuTransport::WindowsUsbXuTransport(std::uint16_t vendor_id, std::uint16_t product_id,
                                              std::size_t device_index,
                                              std::uint8_t selector, unsigned timeout_ms,

@@ -331,8 +331,7 @@ bool PartitionCommandGroup::try_run(std::string_view name_view, const std::vecto
     }
     if (name == "read-sn") {
         require_args(args, 0, "read-sn takes no arguments");
-        auto payload = le32(0xd8);
-        append_to(payload, le16(128));
+        auto payload = camera_serial_request();
         const auto response = execute(GMSL_COMMAND_GIGE_CAM_READ_REGISTER, payload);
         if (response.status != 0)
             throw std::runtime_error("SN read failed");

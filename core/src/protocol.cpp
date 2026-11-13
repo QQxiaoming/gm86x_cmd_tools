@@ -2,9 +2,12 @@
 #include "bytes.hpp"
 #include <algorithm>
 #include <iomanip>
+#include <iostream>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 namespace gm86x {
 
@@ -84,6 +87,100 @@ Response ProtocolClient::command(std::uint8_t sequence, std::uint8_t opcode, con
 
 std::vector<std::uint8_t> ProtocolClient::raw_read(std::uint8_t reg, std::size_t length) {
     return transport_.read(reg, length);
+}
+
+std::vector<std::uint8_t> camera_serial_request() {
+    auto payload = le32(0xd8);
+    append_to(payload, le16(128));
+    return payload;
+}
+
+void set_camera_serial_option(std::optional<std::string> &serial, const std::string &value) {
+    if (serial)
+        throw std::invalid_argument("--sn may only be specified once");
+    if (value.empty() || value == "--sn")
+        throw std::invalid_argument("--sn requires a non-empty camera serial number");
+    serial = value;
+}
+
+std::string read_camera_serial(ProtocolClient &client, std::uint8_t sequence) {
+    const auto response = client.command(sequence, 0x2e, camera_serial_request());
+    if (response.status != 0)
+        throw std::runtime_error(std::string("camera serial read failed: ") + status_name(response.status));
+    if (response.payload.size() != 128)
+        throw std::runtime_error("camera serial read returned an invalid payload length");
+    for (const auto byte : response.payload) {
+        if (byte == 0)
+            break;
+        if (byte < 32 || byte > 126)
+            throw std::runtime_error("camera serial contains non-printable characters");
+    }
+    return ascii(response.payload);
+}
+
+std::vector<CameraDeviceInfo> scan_camera_devices(const std::vector<std::string> &candidates,
+                                                 const std::function<std::string(std::size_t)> &read_serial) {
+    std::vector<CameraDeviceInfo> devices;
+    devices.reserve(candidates.size());
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        CameraDeviceInfo device{candidates[i], {}, {}};
+        try {
+            device.serial = read_serial(i);
+        } catch (const std::exception &error) {
+            device.error = *error.what() ? error.what() : "unknown error";
+        }
+        devices.push_back(std::move(device));
+    }
+    return devices;
+}
+
+bool print_camera_devices(std::ostream &output, const std::vector<CameraDeviceInfo> &devices) {
+    if (devices.empty())
+        output << "No devices found.\n";
+    bool success = true;
+    for (const auto &device : devices) {
+        output << device.label << " SN=";
+        if (!device.error.empty()) {
+            output << "<unavailable> ERROR: " << device.error;
+            success = false;
+        } else {
+            output << (device.serial.empty() ? "<empty>" : device.serial);
+        }
+        output << '\n';
+    }
+    return success;
+}
+
+std::size_t select_camera_by_serial(const std::vector<std::string> &candidates,
+                                    std::string_view serial,
+                                    const std::function<std::string(std::size_t)> &read_serial) {
+    if (serial.empty())
+        throw std::invalid_argument("--sn requires a non-empty camera serial number");
+    const auto devices = scan_camera_devices(candidates, read_serial);
+    for (const auto &device : devices) {
+        if (!device.error.empty()) {
+            print_camera_devices(std::cerr, devices);
+            throw std::runtime_error("cannot read camera serial from " + device.label + ": " + device.error);
+        }
+    }
+    std::optional<std::size_t> match;
+    for (std::size_t i = 0; i < devices.size(); ++i) {
+        if (devices[i].serial != serial)
+            continue;
+        if (match)
+            throw std::runtime_error("multiple devices match camera serial: " + std::string(serial));
+        match = i;
+    }
+    if (!match) {
+        print_camera_devices(std::cerr, devices);
+        throw std::runtime_error("no device matches camera serial: " + std::string(serial));
+    }
+    return *match;
+}
+
+void verify_camera_serial(ProtocolClient &client, std::uint8_t sequence, std::string_view expected) {
+    if (read_camera_serial(client, sequence) != expected)
+        throw std::runtime_error("camera serial changed before command execution");
 }
 
 void ProtocolClient::raw_write(std::uint8_t reg, const std::vector<std::uint8_t> &data) {
