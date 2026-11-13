@@ -124,11 +124,11 @@ int main(int argc, char **argv) {
 		}
 
 		const auto targets = gm86x::discover_usb_xu_targets(vendor_id, product_id);
-		std::vector<std::string> labels;
+		std::vector<gm86x::CameraCandidate> labels;
 		for (std::size_t i = 0; i < targets.size(); ++i)
-			labels.push_back("USB index " + std::to_string(i) +
-							 " bus " + std::to_string(targets[i].bus_number) +
-							 " address " + std::to_string(targets[i].device_address));
+			labels.push_back({"USB index " + std::to_string(i),
+							  {{"Bus", std::to_string(targets[i].bus_number)},
+							   {"Address", std::to_string(targets[i].device_address)}}});
 		const auto read_serial = [&](std::size_t i) {
 			const auto &candidate = targets[i];
 			if (!candidate.target)
@@ -148,7 +148,7 @@ int main(int argc, char **argv) {
 			throw std::runtime_error("matching USB device index out of range: " + std::to_string(device_index));
 		}
 		if (!targets[device_index].target)
-			throw std::runtime_error("cannot resolve " + labels[device_index] + ": " + targets[device_index].error);
+			throw std::runtime_error("cannot resolve " + labels[device_index].label + ": " + targets[device_index].error);
 		const auto target = *targets[device_index].target;
 		const std::uint8_t unit = target.extension_unit_id;
 		const bool print_xml = std::string(argv[index]) == "gige-get-xml" && args.empty();

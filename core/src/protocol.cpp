@@ -118,7 +118,7 @@ std::string read_camera_serial(ProtocolClient &client, std::uint8_t sequence) {
     return ascii(response.payload);
 }
 
-std::vector<CameraDeviceInfo> scan_camera_devices(const std::vector<std::string> &candidates,
+std::vector<CameraDeviceInfo> scan_camera_devices(const std::vector<CameraCandidate> &candidates,
                                                  const std::function<std::string(std::size_t)> &read_serial) {
     std::vector<CameraDeviceInfo> devices;
     devices.reserve(candidates.size());
@@ -135,23 +135,31 @@ std::vector<CameraDeviceInfo> scan_camera_devices(const std::vector<std::string>
 }
 
 bool print_camera_devices(std::ostream &output, const std::vector<CameraDeviceInfo> &devices) {
-    if (devices.empty())
+    if (devices.empty()) {
         output << "No devices found.\n";
+        return true;
+    }
+    output << "Devices (" << devices.size() << "):\n";
     bool success = true;
-    for (const auto &device : devices) {
-        output << device.label << " SN=";
+    for (std::size_t i = 0; i < devices.size(); ++i) {
+        const auto &device = devices[i];
+        const bool last = i + 1 == devices.size();
+        const char *indent = last ? "    " : "|   ";
+        output << (last ? "`-- " : "|-- ") << device.candidate.label << '\n';
+        for (const auto &[name, value] : device.candidate.details)
+            output << indent << "|-- " << name << ": " << value << '\n';
         if (!device.error.empty()) {
-            output << "<unavailable> ERROR: " << device.error;
+            output << indent << "|-- SN: <unavailable>\n"
+                   << indent << "`-- Error: " << device.error << '\n';
             success = false;
         } else {
-            output << (device.serial.empty() ? "<empty>" : device.serial);
+            output << indent << "`-- SN: " << (device.serial.empty() ? "<empty>" : device.serial) << '\n';
         }
-        output << '\n';
     }
     return success;
 }
 
-std::size_t select_camera_by_serial(const std::vector<std::string> &candidates,
+std::size_t select_camera_by_serial(const std::vector<CameraCandidate> &candidates,
                                     std::string_view serial,
                                     const std::function<std::string(std::size_t)> &read_serial) {
     if (serial.empty())
@@ -160,7 +168,7 @@ std::size_t select_camera_by_serial(const std::vector<std::string> &candidates,
     for (const auto &device : devices) {
         if (!device.error.empty()) {
             print_camera_devices(std::cerr, devices);
-            throw std::runtime_error("cannot read camera serial from " + device.label + ": " + device.error);
+            throw std::runtime_error("cannot read camera serial from " + device.candidate.label + ": " + device.error);
         }
     }
     std::optional<std::size_t> match;

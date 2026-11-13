@@ -125,9 +125,9 @@ int main(int argc, char **argv) {
 
         if (serial || list_devices || index_set) {
             const auto count = gm86x::count_usb_xu_targets(vendor_id, product_id);
-            std::vector<std::string> labels;
+            std::vector<gm86x::CameraCandidate> labels;
             for (std::size_t i = 0; i < count; ++i)
-                labels.push_back("USB device index " + std::to_string(i));
+                labels.push_back({"USB index " + std::to_string(i), {}});
             const auto read_serial = [&](std::size_t i) {
                 gm86x::WindowsUsbXuTransport candidate(vendor_id, product_id, i, i2c_forward_selector,
                                                        2000, debug);

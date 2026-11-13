@@ -29,6 +29,16 @@ gm89x_upgrade_tool get-hw-info --sn 207000160583
 gm89x_upgrade_tool --list-devices
 ```
 
+For example:
+
+```text
+Devices (1):
+`-- USB index 0
+    |-- Bus: 4
+    |-- Address: 10
+    `-- SN: SN123
+```
+
 I2C scans all discovered GM800 devices; with `--scan 0`, it verifies the
 manually specified bus and address instead. UVC scans devices matching the
 configured VID/PID; `--sn` and an explicit `--index` cannot be combined.

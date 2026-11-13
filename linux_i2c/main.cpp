@@ -7,6 +7,7 @@
 #include "linux_i2c.hpp"
 #include <chrono>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 static void print_help(const std::string &exe_name) {
@@ -93,15 +94,19 @@ int main(int argc, char **argv) {
                 throw std::invalid_argument("unknown or incomplete option: " + option);
         }
         const auto device_label = [](const gm86x::DeviceAddress &device) {
-            return "I2C bus " + device.bus + " address " + std::to_string(device.address) +
-                   (device.media_device.empty() ? "" : " media " + device.media_device);
+            std::ostringstream address_text;
+            address_text << "0x" << std::hex << static_cast<unsigned>(device.address);
+            gm86x::CameraCandidate candidate{"I2C device", {{"Bus", device.bus}, {"Address", address_text.str()}}};
+            if (!device.media_device.empty())
+                candidate.details.emplace_back("Media", device.media_device);
+            return candidate;
         };
         if (list_devices) {
             if (index < argc || serial)
                 throw std::invalid_argument("--list-devices cannot be combined with a command or --sn");
             const auto candidates = scan ? gm86x::discover_devices()
                                          : std::vector<gm86x::DeviceAddress>{{bus, address, {}}};
-            std::vector<std::string> labels;
+            std::vector<gm86x::CameraCandidate> labels;
             for (const auto &candidate : candidates)
                 labels.push_back(device_label(candidate));
             const auto devices = gm86x::scan_camera_devices(labels, [&](std::size_t i) {
@@ -126,7 +131,7 @@ int main(int argc, char **argv) {
             gm86x::DeviceAddress found;
             if (serial) {
                 const auto candidates = gm86x::discover_devices();
-                std::vector<std::string> labels;
+                std::vector<gm86x::CameraCandidate> labels;
                 for (const auto &candidate : candidates)
                     labels.push_back(device_label(candidate));
                 const auto selected = gm86x::select_camera_by_serial(labels, *serial, [&](std::size_t i) {
