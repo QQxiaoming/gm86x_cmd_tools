@@ -9,7 +9,7 @@
 namespace gm86x {
 
 static std::vector<DeviceAddress> find_devices(bool first_only) {
-    const std::regex id_pattern(R"(([0-9]+)-([0-9a-fA-F]+))");
+    const std::regex id_pattern(R"(GM800 IR_L\s+([0-9]+)-([0-9a-fA-F]{4})\s*$)");
     std::vector<DeviceAddress> devices;
     std::set<std::pair<std::string, std::uint8_t>> seen;
     
@@ -31,19 +31,17 @@ static std::vector<DeviceAddress> find_devices(bool first_only) {
 
         std::string line;
         if (std::getline(name_file, line)) {
-            // 3. 匹配目标子设备字符串
-            if (line.find("GM800 IR_L") == std::string::npos)
-                continue;
-
-            // 4. 正则匹配 I2C ID 信息
             std::smatch match;
             if (!std::regex_search(line, match, id_pattern))
                 continue;
 
-            const auto prefix = match[1].str(); // 总线号
-            const auto suffix = match[2].str(); // 芯片地址
+            const auto bus = match[1].str();
+            const auto first_alias = std::stoul(match[2].str(), nullptr, 16);
 
-            if (suffix == "0066" || suffix == "006a") {
+            // IR_L starts each four-alias group: 0x66 -> 0x1a, 0x6a -> 0x1b, ...
+            if (first_alias >= 0x66 && first_alias + 3 <= 0x7f &&
+                (first_alias - 0x66) % 4 == 0) {
+                const auto control_address = 0x1a + (first_alias - 0x66) / 4;
                 
                 // 5. 【核心】：寻找这个子设备属于哪个 media 节点
                 // 在内核设备模型中，该子设备的父级目录或同级 device 目录下会有 mediaX 的引用
@@ -63,8 +61,8 @@ static std::vector<DeviceAddress> find_devices(bool first_only) {
                 }
 
                 DeviceAddress found{
-                    prefix,
-                    static_cast<std::uint8_t>(suffix == "0066" ? 0x1a : 0x1b),
+                    bus,
+                    static_cast<std::uint8_t>(control_address),
                     dev_path // 这里动态返回了它所属的 /dev/mediaX
                 };
                 if (seen.emplace(found.bus, found.address).second) {
@@ -77,7 +75,7 @@ static std::vector<DeviceAddress> find_devices(bool first_only) {
     }
 
     if (devices.empty() && first_only)
-        throw std::runtime_error("no valid GM800 IR_L device found in any v4l-subdev topology");
+        throw std::runtime_error("no GM800 IR_L with a valid group-start I2C alias found; use --scan 0 -b <bus> -a <addr> for manual selection");
     return devices;
 }
 

@@ -42,6 +42,11 @@ Devices (1):
 I2C scans all discovered GM800 devices; with `--scan 0`, it verifies the
 manually specified bus and address instead. UVC scans devices matching the
 configured VID/PID; `--sn` and an explicit `--index` cannot be combined.
+I2C discovery identifies each GMSL group by its `GM800 IR_L` subdevice, not by
+its `/dev/videoN` number. The first stream alias identifies the group's MCU
+control address (`0066` → `0x1a`, `006a` → `0x1b`, `0072` → `0x1d`); each
+four-alias step advances the MCU address by one. Use `--scan 0 -b <bus> -a <addr>`
+for hosts with a different alias layout.
 `--list-devices` lists candidates with their camera serial numbers and
 I2C bus/address or USB index; it cannot be combined with a command, `--sn`,
 or a UVC `--index`. With I2C `--scan 0`, it lists the specified bus/address only.
