@@ -18,6 +18,7 @@ private:
 	std::vector<std::uint8_t> read_gige_data(std::uint32_t address, std::uint32_t size,
 	                                         bool show_progress = false);
 	void get_xml(const std::string &path);
+	void register_batch(std::span<const std::string> args);
 	static std::vector<std::uint8_t> gige_header(const std::string &address, std::uint16_t size);
 	static std::uint16_t parse_gige_size(const std::string &value, std::size_t max_size = 640);
 	static void print_access_map_count(const Response &response);

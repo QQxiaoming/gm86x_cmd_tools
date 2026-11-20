@@ -133,6 +133,8 @@ const char *CommandGroup::opcode_name(std::uint8_t opcode) {
         return "PERCIPIO_DEBUG";
     case GMSL_COMMAND_ISP_FLASH_UPDATE:
         return "ISP_FLASH_UPDATE";
+    case GMSL_COMMAND_GIGE_CAM_REGISTER_BATCH:
+        return "GIGE_CAM_REGISTER_BATCH";
     default:
         return "UNKNOWN";
     }
@@ -429,6 +431,7 @@ Commands:
     gige-read <addr32|name> <size>
     gige-get-xml [out_file.zip|out_file.xml]
     gige-write <addr32|name> <size> <byte...>
+    gige-batch <read addr size | write addr size byte...> ...
     gige-get-access-map [start_index count]
     gige-get-access-map-count
     gige-get-long-ack-time-map [start_index count]

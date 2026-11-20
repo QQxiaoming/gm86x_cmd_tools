@@ -102,6 +102,100 @@ std::uint16_t GigeCommandGroup::parse_gige_size(const std::string &value, std::s
     return static_cast<std::uint16_t>(size);
 }
 
+void GigeCommandGroup::register_batch(std::span<const std::string> args) {
+    struct Operation {
+        std::uint32_t address;
+        std::uint16_t read_size;
+        std::vector<std::uint8_t> request;
+    };
+    constexpr std::size_t request_overhead = 5; // I2C register pointer + mailbox header
+    const auto request_limit = std::min<std::size_t>(8192, context_.max_control_transfer_size);
+    const auto response_limit = std::min<std::size_t>(8192, context_.max_response_payload_size);
+    std::vector<Operation> operations;
+
+    if (args.empty())
+        throw std::invalid_argument("gige-batch requires at least one read or write");
+
+    // Parse and size-check every operation before sending any writes.
+    while (!args.empty()) {
+        if (args.size() < 3 || (args[0] != "read" && args[0] != "write"))
+            throw std::invalid_argument("gige-batch expects read <addr> <size> or write <addr> <size> <byte...>");
+        const bool write = args[0] == "write";
+        const auto address = parse_regaddr(args[1]);
+        const auto size = parse_gige_size(args[2], write ? 640 : 8192);
+        if (address > std::numeric_limits<std::uint32_t>::max() - (size - 1U))
+            throw std::invalid_argument("gige-batch register address range wraps");
+
+        Operation op{address, write ? std::uint16_t{0} : size, {static_cast<std::uint8_t>(write)}};
+        append_to(op.request, le32(address));
+        append_le_u16(op.request, size);
+        args = args.subspan(3);
+        if (write) {
+            if (args.size() < size)
+                throw std::invalid_argument("gige-batch write data byte count is less than size");
+            append_to(op.request, parse_byte_list(args.first(size)));
+            args = args.subspan(size);
+        }
+        if (request_overhead + 2 + op.request.size() > request_limit ||
+            2U + 3U + op.read_size > response_limit)
+            throw std::invalid_argument("gige-batch operation exceeds the transport payload limit");
+        operations.push_back(std::move(op));
+    }
+
+    print_section("gige-batch");
+    for (std::size_t first = 0; first < operations.size();) {
+        std::vector<std::uint8_t> request(2);
+        std::size_t worst_reply = 2;
+        std::size_t end = first;
+        for (; end < operations.size(); ++end) {
+            const auto &op = operations[end];
+            const auto reply_size = 3U + op.read_size;
+            if (request_overhead + request.size() + op.request.size() > request_limit ||
+                worst_reply + reply_size > response_limit)
+                break;
+            append_to(request, op.request);
+            worst_reply += reply_size;
+        }
+        const auto count = le16(static_cast<std::uint16_t>(end - first));
+        std::copy(count.begin(), count.end(), request.begin());
+        const auto response = execute(GMSL_COMMAND_GIGE_CAM_REGISTER_BATCH, request, false, false);
+        const std::span<const std::uint8_t> payload = response.payload;
+
+        if (payload.size() < 2 || payload.size() > worst_reply)
+            throw std::runtime_error("invalid gige-batch response size");
+        const auto executed = read_le_u16(payload);
+        if (executed == 0 || executed > end - first)
+            throw std::runtime_error("invalid gige-batch executed count");
+
+        std::size_t offset = 2;
+        for (std::size_t i = 0; i < executed; ++i) {
+            if (payload.size() - offset < 3)
+                throw std::runtime_error("truncated gige-batch result");
+            const auto status = payload[offset];
+            const auto size = read_le_u16(payload, offset + 1);
+            const auto &op = operations[first + i];
+            offset += 3;
+            if (size != (status == 0 ? op.read_size : 0) || size > payload.size() - offset ||
+                (status != 0 && (i + 1 != executed || offset != payload.size())))
+                throw std::runtime_error("invalid gige-batch result");
+
+            const auto label = "[" + std::to_string(first + i) + "] " + regaddr_label(op.address);
+            if (status != 0)
+                throw std::runtime_error("gige-batch " + label + " failed: " + status_name(status) +
+                                         "; earlier operations are not rolled back");
+
+            print_field(label) << (size == 0 ? "OK" : hex_bytes(payload.subspan(offset, size))) << '\n';
+            offset += size;
+        }
+        if (offset != payload.size() || executed != end - first)
+            throw std::runtime_error("gige-batch response does not match request");
+
+        first = end;
+        if (first < operations.size())
+            ++context_.sequence;
+    }
+}
+
 void GigeCommandGroup::print_access_map_count(const Response &response) {
     if (response.status == 0 && response.payload.size() == 2) {
         const auto count = static_cast<unsigned>(read_le_u16(response.payload));
@@ -211,6 +305,10 @@ void GigeCommandGroup::print_long_ack_time_map_page(std::size_t start_index, con
 
 bool GigeCommandGroup::try_run(std::string_view name_view, const std::vector<std::string> &args) {
     const std::string name(name_view);
+    if (name == "gige-batch") {
+        register_batch(args);
+        return true;
+    }
     if (name == "gige-get-xml") {
         if (args.size() > 1)
             throw std::invalid_argument("gige-get-xml accepts [out_file.zip|out_file.xml]");
