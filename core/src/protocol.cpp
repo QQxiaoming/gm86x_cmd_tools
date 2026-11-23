@@ -36,6 +36,21 @@ void ProtocolClient::set_wait_state(bool enabled) {
     wait_state_ = enabled;
 }
 
+std::uint8_t ProtocolClient::read_boot_mode() {
+    const auto mode = transport_.read(0x06, 1);
+    if (mode.size() != 1)
+        throw std::runtime_error("short BOOT_MODE read");
+    return mode[0];
+}
+
+void print_boot_mode_notice(ProtocolClient &client, std::ostream &output) {
+    const auto mode = client.read_boot_mode();
+    if (mode == 1)
+        output << "WARNING: device is in BOOT (recovery) mode; only recovery commands are available\n";
+    else if (mode != 0)
+        output << "WARNING: unknown device BOOT_MODE value " << static_cast<unsigned>(mode) << '\n';
+}
+
 void ProtocolClient::send(std::uint8_t sequence, std::uint8_t opcode, const std::vector<std::uint8_t> &payload) {
     constexpr std::size_t max_payload_size = 8187;
     if (payload.size() > max_payload_size)
@@ -127,6 +142,11 @@ void set_camera_serial_option(std::optional<std::string> &serial, const std::str
 }
 
 std::string read_camera_serial(ProtocolClient &client, std::uint8_t sequence) {
+    const auto mode = client.read_boot_mode();
+    if (mode == 1)
+        throw std::runtime_error("device is in BOOT (recovery) mode; camera serial is unavailable");
+    if (mode != 0)
+        throw std::runtime_error("unknown device BOOT_MODE value " + std::to_string(mode));
     const auto response = client.command(sequence, 0x2e, camera_serial_request());
     if (response.status != 0)
         throw std::runtime_error(std::string("camera serial read failed: ") + status_name(response.status));

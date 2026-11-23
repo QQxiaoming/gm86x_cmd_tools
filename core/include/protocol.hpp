@@ -31,6 +31,7 @@ class ProtocolClient {
     explicit ProtocolClient(I2cTransport &transport);
     void set_polling(std::size_t retries, std::chrono::microseconds interval);
     void set_wait_state(bool enabled);
+    std::uint8_t read_boot_mode();
     void send(std::uint8_t sequence, std::uint8_t opcode, const std::vector<std::uint8_t> &payload);
     Response receive();
     Response command(std::uint8_t sequence, std::uint8_t opcode, const std::vector<std::uint8_t> &payload = {});
@@ -48,6 +49,7 @@ class ProtocolClient {
     bool wait_state_ = false;
 };
 
+void print_boot_mode_notice(ProtocolClient &client, std::ostream &output);
 const char *status_name(std::uint8_t status);
 
 std::vector<std::uint8_t> camera_serial_request();

@@ -154,6 +154,12 @@ int main(int argc, char **argv) {
                 found = gm86x::discover_device();
             bus = found.bus;
             address = found.address;
+        }
+        gm86x::LinuxI2cTransport transport(bus, address);
+        gm86x::ProtocolClient client(transport);
+        client.set_polling(retries, interval);
+        gm86x::print_boot_mode_notice(client, std::cerr);
+        if (scan) {
             if (std::string(argv[index]) == "gige-get-xml" && args.empty()) {
                 std::cerr << "Discovered I2C target: bus=" << bus << " addr=0x"
                           << std::hex << static_cast<int>(address) << std::dec << '\n';
@@ -163,9 +169,6 @@ int main(int argc, char **argv) {
                 gm86x::CommandGroup::print_field("addr") << "0x" << std::hex << static_cast<int>(address) << std::dec << '\n';
             }
         }
-        gm86x::LinuxI2cTransport transport(bus, address);
-        gm86x::ProtocolClient client(transport);
-        client.set_polling(retries, interval);
         if (serial) {
             if (scan)
                 gm86x::verify_camera_serial(client, sequence, *serial);

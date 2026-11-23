@@ -162,11 +162,12 @@ int main(int argc, char **argv) {
 		const auto target = *targets[device_index].target;
 		const std::uint8_t unit = target.extension_unit_id;
 		const bool print_xml = std::string(argv[index]) == "gige-get-xml" && args.empty();
-		std::fprintf(print_xml ? stderr : stdout, "Discovered USB XU target: vendor_id=0x%04x, product_id=0x%04x, bus_number=%u, device_address=%u, control_interface=%u, extension_unit_id=%u\n",
-			target.vendor_id, target.product_id, target.bus_number, target.device_address, target.control_interface, target.extension_unit_id);
 		gm86x::LinuxUsbXuTransport transport(target, unit, i2c_forward_selector);
 		gm86x::ProtocolClient client(transport);
 		client.set_polling(retries, interval);
+		gm86x::print_boot_mode_notice(client, std::cerr);
+		std::fprintf(print_xml ? stderr : stdout, "Discovered USB XU target: vendor_id=0x%04x, product_id=0x%04x, bus_number=%u, device_address=%u, control_interface=%u, extension_unit_id=%u\n",
+			target.vendor_id, target.product_id, target.bus_number, target.device_address, target.control_interface, target.extension_unit_id);
 		if (serial)
 			gm86x::verify_camera_serial(client, sequence, *serial);
 		if (wait_state)

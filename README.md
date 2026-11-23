@@ -2,6 +2,12 @@
 
 The I2C and UVC tools share the same command implementation.
 
+When the selected device is in BOOT (recovery) mode, the tools print a warning
+to stderr before running the command. BOOT only supports recovery commands;
+serial-number discovery reports an error for devices in BOOT mode because their
+camera serial is unavailable. Help, version and offline commands do not access a
+device.
+
 ## Linux I2C locking
 
 The I2C tool acquires an exclusive, nonblocking `flock(LOCK_EX | LOCK_NB)` on

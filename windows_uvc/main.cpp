@@ -157,6 +157,7 @@ int main(int argc, char **argv) {
                                                2000, debug);
         gm86x::ProtocolClient client(transport);
         client.set_polling(retries, interval);
+        gm86x::print_boot_mode_notice(client, std::cerr);
         if (serial)
             gm86x::verify_camera_serial(client, sequence, *serial);
         if (wait_state)
