@@ -3,10 +3,11 @@
 The I2C and UVC tools share the same command implementation.
 
 When the selected device is in BOOT (recovery) mode, the tools print a warning
-to stderr before running the command. BOOT only supports recovery commands;
-serial-number discovery reports an error for devices in BOOT mode because their
-camera serial is unavailable. Help, version and offline commands do not access a
-device.
+to stderr before running the command. BOOT supports only a limited command set.
+On firmware supporting BOOT serial reads, the serial is `BAD` followed
+by the chip's 12-byte UID in uppercase hexadecimal, in UID address order. This
+is a recovery identifier, not the normal camera serial. Older BOOT firmware may
+not support reading it. Help, version and offline commands do not access a device.
 
 ## Linux I2C locking
 
