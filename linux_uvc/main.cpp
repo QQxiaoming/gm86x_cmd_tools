@@ -56,6 +56,7 @@ int main(int argc, char **argv) {
 		std::optional<std::string> serial;
 		std::uint8_t sequence = 1;
 		std::optional<bool> buffer_updates;
+		std::optional<bool> wait_state;
 		bool end_update = false;
 		std::size_t retries = 1000;
 		auto interval = std::chrono::microseconds(5000);
@@ -93,6 +94,11 @@ int main(int argc, char **argv) {
 					throw std::invalid_argument("--buffer-updates requires <0|1>");
 				buffer_updates = std::string(argv[index++]) == "1";
 			}
+			else if (option == "--wait-state") {
+				if (index >= argc || (std::string(argv[index]) != "0" && std::string(argv[index]) != "1"))
+					throw std::invalid_argument("--wait-state requires <0|1>");
+				wait_state = std::string(argv[index++]) == "1";
+			}
 			else if (option == "--end-update")
 				end_update = true;
 			else if (option == "--seq" && index < argc)
@@ -110,6 +116,8 @@ int main(int argc, char **argv) {
 		}
 		if (list_devices && (index < argc || serial || index_set))
 			throw std::invalid_argument("--list-devices cannot be combined with a command, --sn, or --index");
+		if (list_devices && wait_state)
+			throw std::invalid_argument("--wait-state cannot be used with --list-devices");
 		if (!list_devices && index >= argc)
 			throw std::invalid_argument("missing command");
 		std::vector<std::string> args;
@@ -120,6 +128,8 @@ int main(int argc, char **argv) {
 		if (!list_devices && gm86x::CommandDispatcher::run_offline(argv[index], args)) {
 			if (serial)
 				throw std::invalid_argument("--sn cannot be used with an offline command");
+			if (wait_state)
+				throw std::invalid_argument("--wait-state cannot be used with an offline command");
 			return 0;
 		}
 
@@ -159,6 +169,8 @@ int main(int argc, char **argv) {
 		client.set_polling(retries, interval);
 		if (serial)
 			gm86x::verify_camera_serial(client, sequence, *serial);
+		if (wait_state)
+			client.set_wait_state(*wait_state);
 		gm86x::CommandContext context{client, sequence, buffer_updates, end_update};
 		context.max_control_transfer_size = max_chunk_size;
 		context.max_response_payload_size = max_chunk_size;

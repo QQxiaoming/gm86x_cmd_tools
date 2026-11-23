@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(gm86x_cmd_i2c_tools_cpp LANGUAGES CXX)
 
+include(CTest)
+
 execute_process(
     COMMAND git -C "${CMAKE_CURRENT_SOURCE_DIR}" describe --always --long --dirty --abbrev=8 --tags
     OUTPUT_VARIABLE GM86X_GIT_COMMIT
@@ -90,6 +92,18 @@ if(GM86X_HAS_ZLIB)
 endif()
 gm86x_enable_warnings(gm86x_core)
 
+if(BUILD_TESTING)
+    add_executable(gm86x_wait_state_test core/tests/wait_state_test.cpp)
+    target_link_libraries(gm86x_wait_state_test PRIVATE gm86x_core)
+    if(MSVC)
+        target_compile_options(gm86x_wait_state_test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(gm86x_wait_state_test PRIVATE -UNDEBUG)
+    endif()
+    gm86x_enable_warnings(gm86x_wait_state_test)
+    add_test(NAME gm86x_wait_state COMMAND gm86x_wait_state_test)
+endif()
+
 add_library(gm89x_upgrade_core
     core/src/cli.cpp
     core/src/commands/basic_commands.cpp
@@ -107,7 +121,7 @@ function(gm89x_configure_upgrade_tool target transport)
     gm86x_configure_build_info(${target})
     target_link_libraries(${target} PRIVATE gm89x_upgrade_core)
     set_target_properties(${target} PROPERTIES
-        OUTPUT_NAME "gm89x_upgrade_tool"
+        OUTPUT_NAME "gm86x_upgrade_tool"
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/upgrade/${transport}")
     gm86x_enable_warnings(${target})
 endfunction()

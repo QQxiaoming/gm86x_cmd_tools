@@ -30,6 +30,7 @@ class ProtocolClient {
   public:
     explicit ProtocolClient(I2cTransport &transport);
     void set_polling(std::size_t retries, std::chrono::microseconds interval);
+    void set_wait_state(bool enabled);
     void send(std::uint8_t sequence, std::uint8_t opcode, const std::vector<std::uint8_t> &payload);
     Response receive();
     Response command(std::uint8_t sequence, std::uint8_t opcode, const std::vector<std::uint8_t> &payload = {});
@@ -44,6 +45,7 @@ class ProtocolClient {
     std::chrono::steady_clock::time_point response_ready_;
     std::size_t poll_retries_ = 1000;
     std::chrono::microseconds poll_interval_ = std::chrono::milliseconds(5);
+    bool wait_state_ = false;
 };
 
 const char *status_name(std::uint8_t status);

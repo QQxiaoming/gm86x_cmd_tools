@@ -15,6 +15,28 @@ convention. It does not prevent access by programs that ignore the lock or by
 kernel drivers. Stop conflicting camera applications/services before updating
 firmware.
 
+## Optional I2C wait state
+
+The full and upgrade tools support `--wait-state 1` for firmware advertising
+wait-state support. The option enables the device's `WAIT_STATE` register and
+reads the response directly instead of polling `TX_READY`; `--wait-state 0`
+disables the device mode and uses polling. Without the option, the tool uses
+polling and does not change the device setting. The device setting persists
+until changed or reset; the tool does not restore it on exit.
+
+```sh
+gm86x_cmd_i2c_tools --wait-state 1 get-hw-info
+gm86x_cmd_i2c_tools --wait-state 0 get-hw-info
+```
+
+The option applies only to the selected device, after serial-number discovery.
+Older firmware without the capability flag is rejected before the setting is
+written. The master, GMSL bridge and any UVC forwarding path must support clock
+stretching for the full command duration. The tool cannot extend their timeout:
+UVC control transfers currently time out after 2 seconds. Poll retry and interval
+options do not control this timeout. On timeout, the command may still be running,
+and SCL may remain low until it finishes or the device is reset.
+
 ## Selecting a camera by serial number
 
 Both full and upgrade-only tools accept global options before or after the command.
@@ -24,9 +46,9 @@ It matches the camera serial returned by `read-sn`, exactly and case-sensitively
 not the USB descriptor serial. For example:
 
 ```sh
-gm89x_upgrade_tool --sn 207000160583 get-hw-info
-gm89x_upgrade_tool get-hw-info --sn 207000160583
-gm89x_upgrade_tool --list-devices
+gm86x_upgrade_tool --sn 207000160583 get-hw-info
+gm86x_upgrade_tool get-hw-info --sn 207000160583
+gm86x_upgrade_tool --list-devices
 ```
 
 For example:
@@ -77,9 +99,9 @@ The build produces the existing full tools and customer upgrade-only tools:
 
 | Platform | Full tool | Upgrade-only tool |
 | --- | --- | --- |
-| Linux I2C | `gm86x_cmd_i2c_tools` | `upgrade/i2c/gm89x_upgrade_tool` |
-| Linux UVC | `gm86x_cmd_uvc_tools` | `upgrade/uvc/gm89x_upgrade_tool` |
-| Windows UVC | `gm86x_cmd_uvc_tools.exe` | `upgrade/uvc/Release/gm89x_upgrade_tool.exe` (Release configuration) |
+| Linux I2C | `gm86x_cmd_i2c_tools` | `upgrade/i2c/gm86x_upgrade_tool` |
+| Linux UVC | `gm86x_cmd_uvc_tools` | `upgrade/uvc/gm86x_upgrade_tool` |
+| Windows UVC | `gm86x_cmd_uvc_tools.exe` | `upgrade/uvc/Release/gm86x_upgrade_tool.exe` (Release configuration) |
 
 Paths are relative to the build directory; Linux UVC requires libusb as above.
 The upgrade-only tool supports the commands used by the GMSL upgrade control XML:

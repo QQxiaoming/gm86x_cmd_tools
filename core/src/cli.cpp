@@ -14,7 +14,7 @@ OptionKind global_option(std::string_view option, CliTransport transport) {
         (transport == CliTransport::WindowsUvc && (option == "-x" || option == "--debug")))
         return OptionKind::Flag;
     if (option == "--sn" || option == "--seq" || option == "-r" || option == "--retries" ||
-        option == "--interval" || option == "--buffer-updates" ||
+        option == "--interval" || option == "--buffer-updates" || option == "--wait-state" ||
         (transport == CliTransport::WindowsUvc ? option == "-t" : option == "-i"))
         return OptionKind::Value;
     if (transport == CliTransport::I2c) {

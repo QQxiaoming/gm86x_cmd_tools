@@ -41,6 +41,7 @@ int main(int argc, char **argv) {
         bool list_devices = false;
         std::optional<std::string> serial;
         std::optional<bool> buffer_updates;
+        std::optional<bool> wait_state;
         bool end_update = false;
         std::size_t retries = 1000;
         auto interval = std::chrono::microseconds(5000);
@@ -73,6 +74,10 @@ int main(int argc, char **argv) {
                 if (index >= argc || (std::string(argv[index]) != "0" && std::string(argv[index]) != "1"))
                     throw std::invalid_argument("--buffer-updates requires <0|1>");
                 buffer_updates = std::string(argv[index++]) == "1";
+            } else if (option == "--wait-state") {
+                if (index >= argc || (std::string(argv[index]) != "0" && std::string(argv[index]) != "1"))
+                    throw std::invalid_argument("--wait-state requires <0|1>");
+                wait_state = std::string(argv[index++]) == "1";
             }
             else if (option == "--end-update")
                 end_update = true;
@@ -104,6 +109,8 @@ int main(int argc, char **argv) {
         if (list_devices) {
             if (index < argc || serial)
                 throw std::invalid_argument("--list-devices cannot be combined with a command or --sn");
+            if (wait_state)
+                throw std::invalid_argument("--wait-state cannot be used with --list-devices");
             const auto candidates = scan ? gm86x::discover_devices()
                                          : std::vector<gm86x::DeviceAddress>{{bus, address, {}}};
             std::vector<gm86x::CameraCandidate> labels;
@@ -125,6 +132,8 @@ int main(int argc, char **argv) {
         if (gm86x::CommandDispatcher::run_offline(argv[index], args)) {
             if (serial)
                 throw std::invalid_argument("--sn cannot be used with an offline command");
+            if (wait_state)
+                throw std::invalid_argument("--wait-state cannot be used with an offline command");
             return 0;
         }
         if (scan) {
@@ -164,6 +173,8 @@ int main(int argc, char **argv) {
                 gm86x::select_camera_by_serial({device_label({bus, address, {}})}, *serial,
                                                [&](std::size_t) { return gm86x::read_camera_serial(client, sequence); });
         }
+        if (wait_state)
+            client.set_wait_state(*wait_state);
         gm86x::CommandContext context{client, sequence, buffer_updates, end_update};
         gm86x::CommandDispatcher dispatcher(context);
         return dispatcher.run(argv[index], args);

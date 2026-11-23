@@ -326,6 +326,7 @@ void CommandDispatcher::print_help(const std::string &exeName) {
 #endif
     std::cout << R"(
     --seq <hex>              request sequence, default 01
+    --wait-state <0|1>       disable/enable I2C wait-state mode
     --buffer-updates <0|1>   override buffer mode for update commands
     --end-update             mark the following update chunk as the final chunk
     -h, --help               show this help
@@ -356,6 +357,7 @@ Commands:
 #endif
     std::cout << R"(
     --seq <hex>              request sequence, default 01
+    --wait-state <0|1>       disable/enable I2C wait-state mode
     --buffer-updates <0|1>   override buffer mode for update commands
     --end-update             mark the following update chunk as the final chunk
     -h, --help               show this help

@@ -21,6 +21,21 @@ void ProtocolClient::set_polling(std::size_t retries, std::chrono::microseconds 
     poll_interval_ = interval;
 }
 
+void ProtocolClient::set_wait_state(bool enabled) {
+    constexpr std::uint8_t flags_reg = 0x02, wait_state_reg = 0x07, wait_state_supported = 1U << 4;
+    const auto flags = transport_.read(flags_reg, 1);
+    if (flags.size() != 1)
+        throw std::runtime_error("short DEVICE_FLAGS read");
+    if ((flags[0] & wait_state_supported) == 0)
+        throw std::runtime_error("device does not advertise I2C wait-state support");
+    const std::uint8_t value = enabled ? 1 : 0;
+    transport_.write(wait_state_reg, {value});
+    const auto state = transport_.read(wait_state_reg, 1);
+    if (state.size() != 1 || state[0] != value)
+        throw std::runtime_error("failed to confirm I2C wait state; device setting may have changed");
+    wait_state_ = enabled;
+}
+
 void ProtocolClient::send(std::uint8_t sequence, std::uint8_t opcode, const std::vector<std::uint8_t> &payload) {
     constexpr std::size_t max_payload_size = 8187;
     if (payload.size() > max_payload_size)
@@ -34,17 +49,21 @@ void ProtocolClient::send(std::uint8_t sequence, std::uint8_t opcode, const std:
 }
 
 Response ProtocolClient::receive() {
-    for (std::size_t attempt = 0; attempt < poll_retries_; ++attempt) {
-        if (transport_.read(ready_reg, 1).at(0) == ready)
-            break;
-        if (attempt + 1 == poll_retries_)
-            throw std::runtime_error("response timeout after " + std::to_string(poll_retries_) + " polls");
-        std::this_thread::sleep_for(poll_interval_);
+    if (!wait_state_) {
+        for (std::size_t attempt = 0; attempt < poll_retries_; ++attempt) {
+            if (transport_.read(ready_reg, 1).at(0) == ready)
+                break;
+            if (attempt + 1 == poll_retries_)
+                throw std::runtime_error("response timeout after " + std::to_string(poll_retries_) + " polls");
+            std::this_thread::sleep_for(poll_interval_);
+        }
+        response_ready_ = std::chrono::steady_clock::now();
     }
-    response_ready_ = std::chrono::steady_clock::now();
     const auto header = transport_.read(response_reg, 5);
     if (header.size() != 5)
         throw std::runtime_error("short response header");
+    if (wait_state_)
+        response_ready_ = std::chrono::steady_clock::now();
     const auto length = read_le_u16(header, 3);
     auto payload = length ? transport_.read(0x65, length) : std::vector<std::uint8_t>{};
     if (payload.size() != length)
