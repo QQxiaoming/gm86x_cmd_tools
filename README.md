@@ -37,6 +37,13 @@ UVC control transfers currently time out after 2 seconds. Poll retry and interva
 options do not control this timeout. On timeout, the command may still be running,
 and SCL may remain low until it finishes or the device is reset.
 
+On one Jetson/MAX9296A test setup, the bridge's original 32 ms timeout returned
+an all-`0xff` response header; with that timeout temporarily disabled, a 50 ms
+wait succeeded but a 1000 ms wait timed out in the Tegra I2C driver after about
+110 ms. These are setup-specific observations, not guaranteed limits. Use
+polling (`--wait-state 0`) unless the entire path supports the command duration;
+changing a bridge timeout can affect other devices and bus recovery.
+
 ## Selecting a camera by serial number
 
 Both full and upgrade-only tools accept global options before or after the command.

@@ -65,6 +65,10 @@ Response ProtocolClient::receive() {
     if (wait_state_)
         response_ready_ = std::chrono::steady_clock::now();
     const auto length = read_le_u16(header, 3);
+    constexpr std::size_t max_response_payload_size = 8192;
+    if (length > max_response_payload_size)
+        throw std::runtime_error("invalid response payload length " + std::to_string(length) +
+                                 " (maximum 8192); response header may be corrupted or the I2C link may have timed out");
     auto payload = length ? transport_.read(0x65, length) : std::vector<std::uint8_t>{};
     if (payload.size() != length)
         throw std::runtime_error("short response payload");
