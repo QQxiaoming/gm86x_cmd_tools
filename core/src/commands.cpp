@@ -390,6 +390,7 @@ Commands:
     de100-dump-registers [--module <regex>] [--start <addr32>] [--end <addr32>]
                          [--include-wo] [--list-only] [--fail-fast] [-o <csv_file>]
     de100-dump-match-debug-reg [probe_reg]
+    de100-dump-aec [1|2|all]
     de100-get-statistics [<sof_eof_num_base_addr> <err_num_base_addr>]
     de100-subsnr-read <1|2|left|right> <reg16>
     de100-subsnr-write <1|2|3|left|right|all> <reg16> <value16>
@@ -506,8 +507,8 @@ Notes:
     - percipio-debug-run-bin uses the buffer-based plugin ABI (old plugins must be rebuilt).
       Parameters are raw bytes; default result capacity is the transport limit minus 4.
       Non-zero plugin status exits non-zero; --out saves result bytes, excluding status.
-    - All percipio-debug operations and de100-get-statistics without explicit addresses
-      require percipio-debug-unlock first. Unlock persists across tool invocations
+    - Memory read/write and plugin percipio-debug operations require
+      percipio-debug-unlock first. Unlock persists across tool invocations
       until MCU reset, percipio-debug-lock, or a failed unlock request.
       The password32 is sent in plaintext; it does not prevent interception or replay.
 

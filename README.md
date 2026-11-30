@@ -13,6 +13,29 @@ by the chip's 12-byte UID in uppercase hexadecimal, in UID address order. This
 is a recovery identifier, not the normal camera serial. Older BOOT firmware may
 not support reading it. Help, version and offline commands do not access a device.
 
+## AEC diagnostics
+
+```sh
+gm86x_cmd_i2c_tools de100-dump-aec        # both channels
+gm86x_cmd_i2c_tools de100-dump-aec 1      # channel 1 only
+gm86x_cmd_uvc_tools de100-dump-aec 2      # channel 2 only
+```
+
+The command uses the MCU's bulk AEC debug operation, not individual host-side
+register requests. It requires updated MCU firmware and the matching DE100 patch
+containing the AE debug snapshot. Older or mismatched patches cannot be detected
+automatically and may return misleading data. This read-only debug operation does
+not require `percipio-debug-unlock`.
+
+The output includes target and measured luma, exposure, gain, stability,
+thresholds, sorted block bounds, ratio and convergence mode. Exposure and gain
+include their raw fixed-point values and scaled values. Debug values marked
+unavailable were not produced in the last processed frame. The MCU retries
+inconsistent debug snapshots and reports an error if it cannot obtain one.
+Ordinary software-register values are sampled separately and need not belong to
+the same frame as the snapshot. Sequential register reads are not hardware-atomic.
+The operation temporarily holds the DE100 I2C bus lock while reading.
+
 ## Linux I2C locking
 
 The I2C tool acquires an exclusive, nonblocking `flock(LOCK_EX | LOCK_NB)` on

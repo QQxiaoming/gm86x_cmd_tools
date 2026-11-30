@@ -2,6 +2,8 @@
 
 #include "bytes.hpp"
 
+#include <array>
+#include <bit>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -54,6 +56,65 @@ constexpr DocumentedRegister documented_registers[] = {
 constexpr De100MatchField de100_match_fields[] = {
 #include "de100_match_fields.inc"
 };
+
+constexpr std::array<std::string_view, 36> ae_register_names{
+    "aec_mode", "target_y", "avg_new_mode", "auto_target",
+    "auto_target_min", "auto_target_max", "multiple_frame_threshold",
+    "special_diff_threshold", "luma_threshold_low", "luma_threshold_high",
+    "jump_threshold", "jump_multiple", "jump_count_max", "frame_count",
+    "current_target_y", "current_avg", "attention_avg", "global_avg",
+    "exposure_u4", "total_gain_u5", "sensor_gain_u5", "isp_gain_u2",
+    "delay_frames", "adjust_area", "stable", "small_highlight",
+    "stable_threshold", "unstable_threshold", "min_exposure_u4", "max_exposure_u4",
+    "min_gain_u5", "max_gain_u5", "max_sensor_gain_u5", "flicker_mode",
+    "flicker_50hz_unit", "flicker_60hz_unit",
+};
+
+std::string_view ae_mode_name(std::uint32_t mode) {
+    constexpr std::array<std::string_view, 6> names{
+        "normal", "slow", "fast-low", "fast-high", "jump", "delay"
+    };
+    return mode < names.size() ? names[mode] : "unknown";
+}
+
+void print_ae_dump(std::span<const std::uint8_t> payload, std::uint8_t channel) {
+    constexpr std::size_t field_count = 46;
+    if (payload.size() != 2 + field_count * 4 || payload[0] != 1 || payload[1] != channel)
+        throw std::runtime_error("invalid or unsupported AEC dump response");
+    const auto value = [&](std::size_t index) { return read_le_u32(payload.subspan(2 + index * 4)); };
+    std::cout << "[aec channel " << static_cast<unsigned>(channel) << "]\n";
+    for (std::size_t i = 0; i < ae_register_names.size(); ++i) {
+        std::cout << "  " << std::left << std::setw(24) << ae_register_names[i] << std::right << " : " << value(i);
+        if (i == 18 || i == 19 || i == 20 || i == 21 || (i >= 28 && i <= 32)) {
+            const double scale = (i == 18 || i == 28 || i == 29) ? 16.0 : i == 21 ? 4.0 : 32.0;
+            std::cout << " (" << std::fixed << std::setprecision(3) << value(i) / scale << std::defaultfloat << ")";
+        }
+        std::cout << '\n';
+    }
+    const auto valid = value(37);
+    std::cout << "  debug_seq                : " << value(36) << '\n';
+    std::cout << "  debug_valid              : 0x" << std::hex << valid << std::dec << '\n';
+    if (valid & 1U) {
+        std::cout << "  block_luma_min/max       : " << value(38) << " / " << value(39) << '\n';
+        std::cout << "  sorted_block_start/end   : " << value(40) << " / " << value(41) << '\n';
+    } else {
+        std::cout << "  block_average_debug      : unavailable\n";
+    }
+    if (valid & 2U) {
+        const auto ratio = std::bit_cast<std::int32_t>(value(42));
+        std::cout << "  ratio_s6                 : " << ratio << " ("
+                  << std::fixed << std::setprecision(3) << ratio / 64.0 << std::defaultfloat << ")\n";
+        std::cout << "  ratio_mode               : " << value(43) << " (" << ae_mode_name(value(43)) << ")\n";
+    } else {
+        std::cout << "  ratio_debug              : unavailable\n";
+    }
+    if (valid & 4U) {
+        std::cout << "  speed_table_index        : " << value(44) << '\n';
+        std::cout << "  speed_table_step         : " << std::bit_cast<std::int32_t>(value(45)) << '\n';
+    } else {
+        std::cout << "  speed_table_debug        : unavailable\n";
+    }
+}
 
 struct De100DumpOptions {
     std::optional<std::filesystem::path> output;
@@ -245,6 +306,17 @@ bool RegisterCommandGroup::try_run_offline(std::string_view name, const std::vec
 
 bool RegisterCommandGroup::try_run(std::string_view name_view, const std::vector<std::string> &args) {
     const std::string name(name_view);
+    if (name == "de100-dump-aec") {
+        if (args.size() > 1 || (!args.empty() && args[0] != "1" && args[0] != "2" && args[0] != "all"))
+            throw std::invalid_argument("de100-dump-aec accepts [1|2|all]");
+        const std::uint8_t first = !args.empty() && args[0] == "2" ? 2 : 1;
+        const std::uint8_t last = !args.empty() && args[0] == "1" ? 1 : 2;
+        for (std::uint8_t channel = first; channel <= last; ++channel) {
+            const auto response = execute(GMSL_COMMAND_PERCIPIO_DEBUG, {0xc2, channel}, false, false);
+            print_ae_dump(response.payload, channel);
+        }
+        return true;
+    }
     if (name == "de100-read") {
         require_args(args, 1, "de100-read requires <reg16>");
         const auto response = execute(GMSL_COMMAND_DE100_READ_REGISTER, le16(parse_u16(args[0])));
