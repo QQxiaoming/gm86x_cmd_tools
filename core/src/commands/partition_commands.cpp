@@ -124,7 +124,7 @@ void PartitionCommandGroup::update_file(std::uint8_t opcode, const std::string &
         append_to(payload, data);
         const auto response = execute(opcode, payload, false, false);
         if (response.status != 0)
-            throw std::runtime_error(std::string("update failed: ") + status_name(response.status));
+            throw std::runtime_error(std::string("update failed: ") + format_status(response.status));
         offset += static_cast<std::uint32_t>(count);
         total += count;
         context_.sequence = static_cast<std::uint8_t>(context_.sequence + 1);

@@ -2,6 +2,10 @@
 
 The I2C and UVC tools share the same command implementation.
 
+Commands require GMSL protocol version 2 (MAGIC 0x47). Version 1 status
+numbers are incompatible and are not decoded. Error output includes the original
+8-bit module code; the post-processor chip's own response codes are separate.
+
 When the selected device is in BOOT (recovery) mode, the tools print a warning
 to stderr before running the command. BOOT supports only a limited command set.
 On firmware supporting BOOT serial reads, the serial is `BAD` followed

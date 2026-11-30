@@ -181,7 +181,7 @@ void GigeCommandGroup::register_batch(std::span<const std::string> args) {
 
             const auto label = "[" + std::to_string(first + i) + "] " + regaddr_label(op.address);
             if (status != 0)
-                throw std::runtime_error("gige-batch " + label + " failed: " + status_name(status) +
+                throw std::runtime_error("gige-batch " + label + " failed: " + format_status(status) +
                                          "; earlier operations are not rolled back");
 
             print_field(label) << (size == 0 ? "OK" : hex_bytes(payload.subspan(offset, size))) << '\n';
@@ -331,7 +331,7 @@ bool GigeCommandGroup::try_run(std::string_view name_view, const std::vector<std
         require_args(args, 1, name + " requires <addr32|name>");
         const auto response = execute(GMSL_COMMAND_GIGE_CAM_READ_REGISTER, gige_header(args[0], 4));
         if (response.status != 0)
-            throw std::runtime_error(std::string("GigE read failed: ") + status_name(response.status));
+            throw std::runtime_error(std::string("GigE read failed: ") + format_status(response.status));
         print_section(name);
         if (name == "gige-read-u32")
             print_field("value") << read_le_u32(response.payload) << '\n';

@@ -50,7 +50,9 @@ class ProtocolClient {
 };
 
 void print_boot_mode_notice(ProtocolClient &client, std::ostream &output);
-const char *status_name(std::uint8_t status);
+std::string status_name(std::uint8_t status);
+std::string format_status(std::uint8_t status);
+std::string format_status_result(std::int32_t result);
 
 std::vector<std::uint8_t> camera_serial_request();
 void set_camera_serial_option(std::optional<std::string> &serial, const std::string &value);

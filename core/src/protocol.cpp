@@ -1,4 +1,5 @@
 #include "protocol.hpp"
+#include "app_error.h"
 #include "bytes.hpp"
 #include <algorithm>
 #include <iomanip>
@@ -147,7 +148,7 @@ std::string read_camera_serial(ProtocolClient &client, std::uint8_t sequence) {
         throw std::runtime_error("unknown device BOOT_MODE value " + std::to_string(mode));
     const auto response = client.command(sequence, 0x2e, camera_serial_request());
     if (response.status != 0)
-        throw std::runtime_error(std::string("camera serial read failed: ") + status_name(response.status));
+        throw std::runtime_error(std::string("camera serial read failed: ") + format_status(response.status));
     if (response.payload.size() != 128)
         throw std::runtime_error("camera serial read returned an invalid payload length");
     for (const auto byte : response.payload) {
@@ -236,25 +237,46 @@ void ProtocolClient::raw_write(std::uint8_t reg, const std::vector<std::uint8_t>
     transport_.write(reg, data);
 }
 
-const char *status_name(std::uint8_t status) {
-    switch (status) {
-    case 0:
+std::string status_name(std::uint8_t status) {
+    if (status == APP_ERROR_OK)
         return "OK";
-    case 1:
-        return "BAD_COMMAND";
-    case 2:
-        return "BAD_LENGTH";
-    case 3:
-        return "BAD_PARAM";
-    case 4:
-        return "BUSY";
-    case 5:
-        return "I2C_ERROR";
-    case 6:
-        return "NOT_IMPLEMENTED";
-    default:
+    static constexpr const char *modules[] = {
+        nullptr, "PROTOCOL", "I2C", "ISP", "DE100", "POSTPROCESSOR",
+        "IMU", "TEMPERATURE", "FLASH", "GIGE", "UPDATE", "DEVICE"
+    };
+    static constexpr const char *reasons[] = {
+        nullptr, "ERROR", "INVALID_PARAM", "TIMEOUT", "NOT_READY", "NOT_IMPLEMENTED",
+        "BUSY", "OUT_OF_RANGE", "DENIED", "STATE_CONFLICT", "BAD_LENGTH", "BAD_COMMAND",
+        "PROTOCOL_ERROR", "NO_RESOURCE", "BUFFER_TOO_SMALL", "VERIFICATION_FAILED"
+    };
+    static constexpr const char *i2c[] = {"NACK", "OVR", "ARLO", "BERR"};
+    static constexpr const char *flash[] = {"NEEDS_ERASE", "ERASE_FAILED", "PROGRAM_FAILED", "WRITE_PROTECTED"};
+    const auto module = static_cast<std::size_t>(status >> 4);
+    const auto reason = status & 0x0f;
+    if (module == 0 || module >= sizeof(modules) / sizeof(modules[0]) || reason == 0)
         return "UNKNOWN";
+    const char *name = reasons[reason];
+    if (reason >= 8 && reason <= 11) {
+        if (module == 2)
+            name = i2c[reason - 8];
+        else if (module == 8)
+            name = flash[reason - 8];
     }
+    return std::string(modules[module]) + "_" + name;
+}
+
+std::string format_status(std::uint8_t status) {
+    std::ostringstream result;
+    result << "0x" << std::uppercase << std::hex << std::setw(2) << std::setfill('0')
+           << static_cast<unsigned>(status) << " (" << status_name(status) << ")";
+    return result.str();
+}
+
+std::string format_status_result(std::int32_t result) {
+    const auto magnitude = result < 0 ? -static_cast<std::int64_t>(result) : result;
+    if (magnitude > 255)
+        return std::to_string(result) + " (UNKNOWN)";
+    return std::to_string(result) + " [" + format_status(static_cast<std::uint8_t>(magnitude)) + "]";
 }
 
 } // namespace gm86x

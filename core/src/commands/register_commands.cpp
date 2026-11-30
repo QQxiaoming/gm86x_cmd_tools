@@ -637,7 +637,7 @@ bool RegisterCommandGroup::try_run(std::string_view name_view, const std::vector
             print_field("received") << read_u32(status, 4) << '\n';
             print_field("programmed") << read_u32(status, 8) << '\n';
             print_field("verified") << read_u32(status, 12) << '\n';
-            print_field("error") << static_cast<std::int32_t>(read_u32(status, 16)) << '\n';
+            print_field("error") << format_status_result(static_cast<std::int32_t>(read_u32(status, 16))) << '\n';
         };
         if (name != "isp-flash-update") {
             require_args(args, 0, name + " takes no arguments");
@@ -685,7 +685,7 @@ bool RegisterCommandGroup::try_run(std::string_view name_view, const std::vector
                 const auto state = read_u32(status, 0);
                 if (state == 5)
                     throw std::runtime_error("ISP Flash update failed, error=" +
-                        std::to_string(static_cast<std::int32_t>(read_u32(status, 16))));
+                        format_status_result(static_cast<std::int32_t>(read_u32(status, 16))));
                 show_progress(status);
                 const auto progress = read_u32(status, 8);
                 if (progress != previous_progress) {
