@@ -53,10 +53,10 @@ canvas { width: 100%; height: 210px; display: block; }
     <div class="legend chart-legend">
       <label><input type="checkbox" data-luma="current" checked><span class="swatch" style="border-color:#1266c5"></span>当前 <output id="luma-current">--</output></label>
       <label><input type="checkbox" data-luma="target" checked><span class="swatch target" style="border-color:#c25b00"></span>当前目标 <output id="luma-target">--</output></label>
-      <label><input type="checkbox" data-luma="global" checked><span class="swatch global" style="border-color:#00805a"></span>全局 <output id="luma-global">--</output></label>
+      <label><input type="checkbox" data-luma="global" checked><span class="swatch global" style="border-color:#00805a"></span>固件 global_avg <output id="luma-global">--</output></label>
       <label><input type="checkbox" data-luma="attention" checked><span class="swatch attention" style="border-color:#8034a8"></span>关注区域 <output id="luma-attention">--</output></label>
     </div>
-    <div class="legend-hint">曲线可能重合；可取消勾选以单独查看。数值对应当前选中的采样。</div>
+    <div class="legend-hint">曲线可能重合；可取消勾选以单独查看。global_avg 是固件输出，不一定是独立的全画面平均值。</div>
     <canvas id="luma"></canvas>
   </div>
   <div class="chart"><strong>亮度误差与阈值（原始值）</strong>
@@ -98,7 +98,7 @@ canvas { width: 100%; height: 210px; display: block; }
       <span class="event" style="--color:#e67e22">延迟帧</span>
       <span class="event" style="--color:#9563bd">小面积高光</span>
     </div>
-    <div class="legend-hint">比例和模式仅在 DEBUG 有效时显示；无效采样不连线。</div>
+    <div class="legend-hint">比例和模式仅在 DEBUG 有效时显示；无效采样不连线。计算比例不代表实际曝光或增益一定发生变化。</div>
     <canvas id="ratio"></canvas>
   </div>
 </div>
@@ -178,12 +178,14 @@ function atLimit(row, value, max, min) {
 }
 function highlightState(row) {
   if (!Number.isInteger(row.avg_new_mode) || !Number.isInteger(row.auto_target)) return "配置不可用";
-  return row.avg_new_mode && row.auto_target ? "检测启用" : "检测未启用";
+  if (!row.avg_new_mode || !row.auto_target) return "检测未启用";
+  if (!Number.isInteger(row.aec_mode) || row.aec_mode > 2) return "配置不可用";
+  return row.aec_mode === 1 ? "检测未启用" : "检测启用";
 }
 function clockWarning(group) {
   const first = group[0], minTime = Date.UTC(2020, 0, 1), maxTime = Date.now() + 86400000;
   if (group.some(row => row.start_unix_ms < minTime || row.start_unix_ms > maxTime))
-    return "采集端墙钟时间异常；请校时。回放使用单调 elapsed_ms。";
+    return "采集端墙钟时间异常（未来时间与当前浏览器时钟比较）；请检查双方时钟。回放使用单调 elapsed_ms。";
   if (group.some(row => Math.abs((row.start_unix_ms - first.start_unix_ms) -
                                 (row.elapsed_ms - first.elapsed_ms)) > 5000))
     return "采集端墙钟与单调时间相差超过 5 秒；可能发生校时，回放使用 elapsed_ms。";
@@ -285,6 +287,10 @@ function chart(id, series, selected) {
     if (hasValues) ctx.fillText((max - (max - min) * i / 4).toFixed(2), 0, py + 4);
   }
   ctx.strokeRect(left, top, right - left, bottom - top);
+  if (id === "errorChart" && min <= 0 && max >= 0) {
+    ctx.strokeStyle = "#596a78"; ctx.setLineDash([2, 3]); ctx.beginPath();
+    ctx.moveTo(left, y(0)); ctx.lineTo(right, y(0)); ctx.stroke(); ctx.setLineDash([]);
+  }
   if (!hasValues) ctx.fillText(series.length ? "无有效比例数据" : "比例曲线已隐藏", left + 10, top + 35);
   ctx.fillText(`${((end - start) / 1000).toFixed(2)} s`, right - 45, height - 5);
   for (const s of series) {

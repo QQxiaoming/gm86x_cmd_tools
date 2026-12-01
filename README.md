@@ -87,6 +87,26 @@ frame number and `DEBUG_SEQ` cannot establish the number of missed frames.
 Matching MCU and DE100 patch builds are required; the protocol does not verify
 patch identity, so mismatched builds can produce misleading data.
 
+The viewer plots signed luma error with the configured stable/unstable
+thresholds and exposure and gain with their configured upper limits. It reports
+the number of host samples in each threshold range and at each limit, including
+samples below target with both exposure and total gain at their limits. These
+are sample counts, not frame percentages or a diagnosis of the cause. The
+stability flag depends on previous state and scene detection, not just the
+displayed thresholds; a calculated ratio does not imply a hardware change.
+Small-highlight detection is shown as enabled only when the AE mode is not
+manual and the new-average and automatic-target modes are both enabled.
+`global_avg` is the firmware output and is not necessarily an independently
+measured full-frame average. The current CSV does not include 5x5 block values,
+weights, or attention flags. Missing or invalid optional limit and threshold
+columns are displayed as unavailable. Wall-clock timestamps before 2020, more
+than one day ahead of the browser clock, or diverging by over five seconds from
+elapsed time are flagged; playback continues to use monotonic elapsed time.
+
+To run the viewer regression tests, serve this directory locally and open
+`tools/tests/aec_viewer_test.html`; the result should read `PASS`. The HTTP
+origin is needed to exercise the online preview message path.
+
 ## Linux I2C HTTP service
 
 The full Linux I2C tool can hold one device connection and execute HTTP jobs
