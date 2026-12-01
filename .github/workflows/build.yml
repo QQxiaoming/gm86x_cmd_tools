@@ -39,5 +39,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           path: |
-            build/Release/gm86x_cmd_uvc_tools.exe
-            build/upgrade/uvc/Release/gm86x_upgrade_tool.exe
+            build/gm86x_cmd_uvc_tools.exe
+            build/gm86x_upgrade_uvc_tool.exe

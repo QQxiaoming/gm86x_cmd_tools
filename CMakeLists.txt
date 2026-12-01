@@ -42,6 +42,17 @@ function(gm86x_enable_warnings target)
     endif()
 endfunction()
 
+function(gm86x_strip_release_binary target)
+    if(CMAKE_STRIP AND NOT MSVC)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "$<IF:$<CONFIG:Release>,${CMAKE_STRIP},${CMAKE_COMMAND}>"
+                "$<IF:$<CONFIG:Release>,--strip-unneeded,-E>"
+                "$<IF:$<CONFIG:Release>,$<TARGET_FILE:${target}>,true>"
+            VERBATIM
+        )
+    endif()
+endfunction()
+
 add_subdirectory(tools/percipio_regaddr_convert)
 
 find_package(ZLIB QUIET)
@@ -106,10 +117,12 @@ gm86x_enable_warnings(gm89x_upgrade_core)
 function(gm89x_configure_upgrade_tool target transport)
     gm86x_configure_build_info(${target})
     target_link_libraries(${target} PRIVATE gm89x_upgrade_core)
+    set(output_name "gm86x_upgrade_${transport}_tool")
     set_target_properties(${target} PROPERTIES
-        OUTPUT_NAME "gm86x_upgrade_tool"
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/upgrade/${transport}")
+        OUTPUT_NAME "${output_name}"
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>")
     gm86x_enable_warnings(${target})
+    gm86x_strip_release_binary(${target})
 endfunction()
 
 if(WIN32)
@@ -124,7 +137,10 @@ if(WIN32)
 	target_link_libraries(gm86x_cmd_uvc_tools PRIVATE
     libusb gm86x_core setupapi advapi32)
 	target_compile_definitions(gm86x_cmd_uvc_tools PRIVATE NOMINMAX)
+	set_target_properties(gm86x_cmd_uvc_tools PROPERTIES
+	    RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>")
 	gm86x_enable_warnings(gm86x_cmd_uvc_tools)
+    gm86x_strip_release_binary(gm86x_cmd_uvc_tools)
 
     add_executable(gm89x_upgrade_uvc
         windows_uvc/windows_usb_xu.cpp
@@ -142,6 +158,7 @@ else()
     gm86x_configure_build_info(gm86x_cmd_i2c_tools)
     target_link_libraries(gm86x_cmd_i2c_tools PRIVATE gm86x_core)
     gm86x_enable_warnings(gm86x_cmd_i2c_tools)
+    gm86x_strip_release_binary(gm86x_cmd_i2c_tools)
 
     add_executable(gm89x_upgrade_i2c
         linux_i2c/linux_i2c.cpp
@@ -179,7 +196,10 @@ else()
                 linux_uvc/main.cpp)
             gm86x_configure_build_info(gm86x_cmd_uvc_tools)
             target_link_libraries(gm86x_cmd_uvc_tools PRIVATE gm86x_core PkgConfig::LIBUSB)
+            set_target_properties(gm86x_cmd_uvc_tools PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>")
             gm86x_enable_warnings(gm86x_cmd_uvc_tools)
+            gm86x_strip_release_binary(gm86x_cmd_uvc_tools)
             add_executable(gm89x_upgrade_uvc
                 linux_uvc/linux_usb_xu.cpp
                 linux_uvc/usb_discovery.cpp
