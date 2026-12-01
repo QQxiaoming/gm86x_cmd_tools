@@ -106,10 +106,12 @@ I2C scans all discovered GM800 devices; with `--scan 0`, it verifies the
 manually specified bus and address instead. UVC scans devices matching the
 configured VID/PID; `--sn` and an explicit `--index` cannot be combined.
 I2C discovery identifies each GMSL group by its `GM800 IR_L` subdevice, not by
-its `/dev/videoN` number. The first stream alias identifies the group's MCU
-control address (`0066` → `0x1a`, `006a` → `0x1b`, `0072` → `0x1d`); each
-four-alias step advances the MCU address by one. Use `--scan 0 -b <bus> -a <addr>`
-for hosts with a different alias layout.
+its `/dev/videoN` number. It accepts IR_L at either the start or offset two of
+each four-alias group: `0066` or `0068` maps to MCU address `0x1a`, and `006a`
+or `006c` maps to `0x1b`. Each four-alias step advances the MCU address by one.
+For example, `GM800 IR_L 9-0068` selects bus 9 and address `0x1a`. These
+addresses depend on the host's alias configuration; use
+`--scan 0 -b <bus> -a <addr>` for a different layout.
 `--list-devices` lists candidates with their camera serial numbers and
 I2C bus/address or USB index; it cannot be combined with a command, `--sn`,
 or a UVC `--index`. With I2C `--scan 0`, it lists the specified bus/address only.
@@ -135,6 +137,9 @@ Use `-DCMAKE_DISABLE_FIND_PACKAGE_ZLIB=TRUE` to build without XML extraction exp
 cmake -S . -B build_pc -DCMAKE_BUILD_TYPE=Release
 cmake --build build_pc
 ```
+
+For the Linux I2C discovery regression test, configure with `-DBUILD_TESTING=ON`,
+build, and run `ctest --test-dir build_pc --output-on-failure -R media_discovery`.
 
 The build produces the existing full tools and customer upgrade-only tools:
 

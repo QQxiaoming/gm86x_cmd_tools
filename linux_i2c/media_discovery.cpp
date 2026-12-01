@@ -8,13 +8,12 @@
 
 namespace gm86x {
 
-static std::vector<DeviceAddress> find_devices(bool first_only) {
+static std::vector<DeviceAddress> find_devices(bool first_only, const std::filesystem::path &v4l_class_path) {
     const std::regex id_pattern(R"(GM800 IR_L\s+([0-9]+)-([0-9a-fA-F]{4})\s*$)");
     std::vector<DeviceAddress> devices;
     std::set<std::pair<std::string, std::uint8_t>> seen;
     
     // 1. 换个思路：先通过必然存在的 video4linux 类别寻找子设备名称
-    const std::filesystem::path v4l_class_path("/sys/class/video4linux");
     if (!std::filesystem::exists(v4l_class_path)) {
         throw std::runtime_error("sysfs video4linux class path not found");
     }
@@ -36,11 +35,16 @@ static std::vector<DeviceAddress> find_devices(bool first_only) {
                 continue;
 
             const auto bus = match[1].str();
-            const auto first_alias = std::stoul(match[2].str(), nullptr, 16);
+            const auto ir_alias = std::stoul(match[2].str(), nullptr, 16);
 
-            // IR_L starts each four-alias group: 0x66 -> 0x1a, 0x6a -> 0x1b, ...
-            if (first_alias >= 0x66 && first_alias + 3 <= 0x7f &&
-                (first_alias - 0x66) % 4 == 0) {
+            // IR_L may be at the start or at offset two of a four-alias group.
+            if (ir_alias < 0x66 || ir_alias > 0x7f)
+                continue;
+            const auto offset = (ir_alias - 0x66) % 4;
+            if (offset != 0 && offset != 2)
+                continue;
+            const auto first_alias = ir_alias - offset;
+            if (first_alias + 3 <= 0x7f) {
                 const auto control_address = 0x1a + (first_alias - 0x66) / 4;
                 
                 // 5. 【核心】：寻找这个子设备属于哪个 media 节点
@@ -75,16 +79,20 @@ static std::vector<DeviceAddress> find_devices(bool first_only) {
     }
 
     if (devices.empty() && first_only)
-        throw std::runtime_error("no GM800 IR_L with a valid group-start I2C alias found; use --scan 0 -b <bus> -a <addr> for manual selection");
+        throw std::runtime_error("no GM800 IR_L with a valid I2C group alias found; use --scan 0 -b <bus> -a <addr> for manual selection");
     return devices;
 }
 
 DeviceAddress discover_device() {
-    return find_devices(true).front();
+    return find_devices(true, "/sys/class/video4linux").front();
 }
 
 std::vector<DeviceAddress> discover_devices() {
-    return find_devices(false);
+    return discover_devices("/sys/class/video4linux");
+}
+
+std::vector<DeviceAddress> discover_devices(const std::filesystem::path &v4l_class_path) {
+    return find_devices(false, v4l_class_path);
 }
 
 } // namespace gm86x
