@@ -2,6 +2,7 @@
 
 #include "bytes.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <filesystem>
@@ -390,6 +391,26 @@ bool RegisterCommandGroup::try_run(std::string_view name_view, const std::vector
         output.flush();
         if (!output) throw std::runtime_error("cannot write AEC recording header");
         const auto session_start = std::chrono::steady_clock::now();
+        const auto wait_for_next_cycle = [&](std::chrono::steady_clock::time_point deadline) {
+            if (!context_.aec_control) {
+                std::this_thread::sleep_until(deadline);
+                return;
+            }
+            bool paused = false;
+            for (;;) {
+                const auto control = context_.aec_control();
+                if (control == AecControl::stop) throw AecStopped();
+                if (control == AecControl::pause) {
+                    paused = true;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    continue;
+                }
+                if (paused || std::chrono::steady_clock::now() >= deadline) return;
+                std::this_thread::sleep_until(std::min(deadline, std::chrono::steady_clock::now() +
+                                                                std::chrono::milliseconds(100)));
+            }
+        };
+        wait_for_next_cycle(session_start);
         for (std::uint32_t cycle = 0; cycle < count; ++cycle) {
             const auto cycle_start = std::chrono::steady_clock::now();
             for (std::uint8_t channel = first; channel <= last; ++channel) {
@@ -411,7 +432,7 @@ bool RegisterCommandGroup::try_run(std::string_view name_view, const std::vector
             }
             std::cerr << "AEC < " << cycle + 1U << '/' << count << '\n' << std::flush;
             if (cycle + 1U < count)
-                std::this_thread::sleep_until(cycle_start + std::chrono::milliseconds(interval_ms));
+                wait_for_next_cycle(cycle_start + std::chrono::milliseconds(interval_ms));
         }
         std::cerr << "AEC recording saved to " << output_path->string() << '\n';
         return true;

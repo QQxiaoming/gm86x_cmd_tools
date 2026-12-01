@@ -64,8 +64,8 @@ std::string read_string(int fd) {
     return value;
 }
 
-void send_result(int fd, bool success, const std::string &message) {
-    const std::uint32_t header[] = {htonl(success ? 0U : 1U), htonl(static_cast<std::uint32_t>(message.size()))};
+void send_result(int fd, std::uint32_t status, const std::string &message) {
+    const std::uint32_t header[] = {htonl(status), htonl(static_cast<std::uint32_t>(message.size()))};
     write_exact(fd, header, sizeof(header));
     write_exact(fd, message.data(), message.size());
 }
@@ -97,10 +97,32 @@ int worker(int fd, CommandContext &context) {
         const auto command = read_string(fd);
         std::vector<std::string> args;
         for (std::uint32_t i = 2; i < count; ++i) args.push_back(read_string(fd));
-        bool success = false;
+        std::uint32_t status = 1;
         std::string message;
         try {
             std::filesystem::current_path(directory);
+            if (command == "de100-record-aec") {
+                const std::filesystem::path control_path = directory + ".control";
+                const std::filesystem::path ack_path = directory + ".ack";
+                context.aec_control = [control_path, ack_path, last = std::string{}]() mutable {
+                    std::ifstream input(control_path);
+                    std::string requested;
+                    if (!(input >> requested)) throw std::runtime_error("cannot read AEC control");
+                    if (requested != "run" && requested != "pause" && requested != "stop")
+                        throw std::runtime_error("invalid AEC control");
+                    if (requested != last) {
+                        const auto temporary = ack_path.string() + ".tmp";
+                        std::ofstream output(temporary, std::ios::trunc);
+                        output << requested << '\n';
+                        output.close();
+                        if (!output) throw std::runtime_error("cannot write AEC control acknowledgement");
+                        std::filesystem::rename(temporary, ack_path);
+                        last = requested;
+                    }
+                    return requested == "stop" ? AecControl::stop :
+                           requested == "pause" ? AecControl::pause : AecControl::run;
+                };
+            }
             std::ofstream out("__stdout", std::ios::binary | std::ios::trunc);
             std::ofstream err("__stderr", std::ios::binary | std::ios::trunc);
             if (!out || !err) throw std::runtime_error("cannot open job output files");
@@ -108,8 +130,12 @@ int worker(int fd, CommandContext &context) {
             {
                 RedirectStreams redirect(out, err);
                 try {
-                    success = dispatcher.run(command, args) == 0;
-                    if (!success) message = "command returned nonzero";
+                    status = dispatcher.run(command, args) == 0 ? 0U : 1U;
+                    if (status != 0) message = "command returned nonzero";
+                } catch (const AecStopped &error) {
+                    status = 2;
+                    message = error.what();
+                    std::cerr << "AEC recording stopped; partial CSV retained\n";
                 } catch (const std::exception &error) {
                     message = error.what();
                     std::cerr << "ERROR: " << message << '\n';
@@ -123,14 +149,15 @@ int worker(int fd, CommandContext &context) {
             out.close();
             err.close();
             if (output_failed || !out || !err) {
-                success = false;
+                status = 1;
                 message = "cannot write job output";
             }
         } catch (const std::exception &error) {
             message = error.what();
         }
+        context.aec_control = {};
         std::filesystem::current_path(original_directory);
-        send_result(fd, success, message);
+        send_result(fd, status, message);
     }
 }
 }

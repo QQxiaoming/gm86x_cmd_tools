@@ -26,9 +26,9 @@
 </head>
 <body>
 <a id="back" href="/">← 返回设备调试</a>
-<h1>DE100 AE 录制与分析</h1>
+<h1 id="heading">DE100 AE 录制与分析</h1>
 <p>设备服务：<strong id="device">连接中…</strong></p>
-<p class="notice">录制只提交一次。命令按所选次数采样；关闭页面不会取消任务。软件寄存器与 DEBUG 快照不保证同帧。</p>
+<p class="notice">录制只提交一次；暂停和终止在当前采样周期结束后生效。关闭页面不会取消任务。软件寄存器与 DEBUG 快照不保证同帧。</p>
 <p id="error" class="error" role="alert"></p>
 <div class="layout">
 <section>
@@ -56,6 +56,9 @@
   <progress id="progress" max="1" value="0"></progress>
   <p id="progressText">尚未开始</p>
   <p id="result" class="muted">录制成功后将自动请求下载 CSV，并在下方分析。</p>
+  <p id="liveStatus" class="muted" hidden></p>
+  <button id="pause" class="secondary" hidden>暂停采样</button>
+  <button id="stop" class="secondary" hidden>提前终止</button>
   <button id="retry" class="secondary" hidden>重新获取并分析</button>
   <button id="download" class="secondary" hidden>再次下载 CSV</button>
   <button id="abandon" class="secondary" hidden>放弃追踪此任务</button>
@@ -64,21 +67,26 @@
 </div>
 <section>
   <h2>数据分析</h2>
-  <p class="muted">录制成功后自动加载；也可以在分析器中手动选择已有 CSV。</p>
+  <p id="analysisHelp" class="muted">录制成功后自动加载；也可以在分析器中手动选择已有 CSV。</p>
   <iframe id="viewer" title="AE 数据分析"></iframe>
 </section>
 <script>
 "use strict";
 const token = "__CLIENT_TOKEN__";
 const $ = id => document.getElementById(id);
+const liveMode = location.pathname === "/aec-record-live";
+const LIVE_ROWS = 1200, LIVE_CHUNKS_PER_POLL = 4, MAX_LINE = 512 * 1024;
 let key, current = null, timer = null, inFlight = false, viewerReady = false, csvText = null, resultBlob = null, lastState = null;
+let previewIsLive = false, live = null, controlBusy = false, controlState = null, refreshPromise = null;
 const headers = {"X-Client-Token": token};
 async function request(path, options = {}) {
   const response = await fetch("/api" + path, {...options, headers: {...headers, ...options.headers}});
   if (!response.ok) {
     let text = await response.text();
     try { text = JSON.parse(text).error || text; } catch (_) {}
-    throw new Error(`HTTP ${response.status}: ${text}`);
+    const error = new Error(`HTTP ${response.status}: ${text}`);
+    error.status = response.status;
+    throw error;
   }
   return response;
 }
@@ -98,7 +106,7 @@ function rememberJob(device, id) {
   if (!Array.isArray(ids) || !labels || typeof labels !== "object" || Array.isArray(labels))
     throw new Error("无法保存任务列表，请检查浏览器存储。");
   if (!ids.includes(id)) ids.push(id);
-  labels[id] = "录制 AE 数据";
+  labels[id] = liveMode ? "在线 AE 录制" : "录制 AE 数据";
   localStorage.setItem(jobsKey, JSON.stringify(ids));
   localStorage.setItem(jobsKey + ":labels", JSON.stringify(labels));
 }
@@ -118,7 +126,57 @@ function estimate() {
 }
 function sendToViewer() {
   if (viewerReady && csvText !== null)
-    $("viewer").contentWindow.postMessage({type: "aec-csv", id: current.id, text: csvText}, location.origin);
+    $("viewer").contentWindow.postMessage({type: "aec-csv", id: current.id, text: csvText, live: previewIsLive}, location.origin);
+}
+function resetLive() {
+  live = {offset: 0, decoder: new TextDecoder("utf-8", {fatal: true}), pending: "", header: null, rows: [], disabled: false};
+  previewIsLive = false;
+  if (liveMode) $("liveStatus").textContent = "等待实时数据。";
+}
+async function updateLive() {
+  if (!liveMode || live.disabled) return;
+  let changed = false;
+  try {
+    for (let i = 0; i < LIVE_CHUNKS_PER_POLL; i++) {
+      const chunk = await json(`/jobs/${current.id}/files/${current.filename}/chunks/${live.offset}`);
+      if (chunk.offset !== live.offset || !Number.isSafeInteger(chunk.next_offset) ||
+          !Number.isSafeInteger(chunk.size) || chunk.next_offset < live.offset ||
+          chunk.size < chunk.next_offset || typeof chunk.data !== "string")
+        throw new Error("设备返回了无效的数据偏移");
+      const raw = atob(chunk.data);
+      if (raw.length > 65536 || chunk.next_offset - live.offset !== raw.length)
+        throw new Error("设备返回了无效的数据长度");
+      const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
+      live.pending += live.decoder.decode(bytes, {stream: true});
+      const lines = live.pending.split("\n");
+      live.pending = lines.pop();
+      if (live.pending.length > MAX_LINE || lines.some(line => line.length > MAX_LINE))
+        throw new Error("采样数据单行过长");
+      for (let line of lines) {
+        if (line.endsWith("\r")) line = line.slice(0, -1);
+        if (live.header === null) live.header = line;
+        else { live.rows.push(line); changed = true; }
+      }
+      if (live.rows.length > LIVE_ROWS) live.rows.splice(0, live.rows.length - LIVE_ROWS);
+      live.offset = chunk.next_offset;
+      if (chunk.next_offset === chunk.size || raw.length === 0) break;
+    }
+    if (changed && live.header && live.rows.length) {
+      csvText = live.header + "\n" + live.rows.join("\n") + "\n";
+      previewIsLive = true;
+      sendToViewer();
+    }
+    $("liveStatus").textContent = `实时预览最多保留最新 ${LIVE_ROWS} 条采样，已读取 ${live.offset} 字节；完整数据保存在 CSV。`;
+  } catch (error) {
+    if (error.status === 404) {
+      $("liveStatus").textContent = "等待采样文件或增量接口；若持续无法更新，请升级并重启设备端服务。";
+    } else if (error.status || error instanceof TypeError) {
+      $("liveStatus").textContent = `实时读取失败，将继续重试：${error.message}`;
+    } else {
+      live.disabled = true;
+      $("liveStatus").textContent = `实时预览已停止：${error.message}。采集继续，完成后仍可分析完整文件。`;
+    }
+  }
 }
 function download(blob, name) {
   const url = URL.createObjectURL(blob), link = document.createElement("a");
@@ -130,7 +188,7 @@ async function fetchResult(autoDownload) {
   try {
     const blob = await (await request(`/jobs/${current.id}/files/${current.filename}`)).blob();
     const text = await blob.text();
-    resultBlob = blob; csvText = text;
+    resultBlob = blob; csvText = text; previewIsLive = false;
     $("download").hidden = false;
     if (autoDownload && !current.downloaded) {
       download(blob, current.filename);
@@ -146,14 +204,30 @@ async function fetchResult(autoDownload) {
     showError(error);
   }
 }
-async function refresh() {
+function refresh() {
+  if (!refreshPromise) refreshPromise = refreshStatus().finally(() => { refreshPromise = null; });
+  return refreshPromise;
+}
+async function refreshStatus() {
   if (!current) return;
   try {
     const status = await json("/jobs/" + current.id);
     lastState = status.state;
     $("retry").hidden = true; $("abandon").hidden = true;
-    const states = {pending: "待执行", queued: "排队中", running: "采集中", succeeded: "录制成功", failed: "录制失败"};
+    const states = {pending: "待执行", queued: "排队中", running: "采集中", succeeded: "录制成功", failed: "录制失败", stopped: "已提前终止"};
     $("state").textContent = states[status.state] || status.state;
+    controlState = status.state === "running" ? status.control : null;
+    $("pause").hidden = !controlState;
+    $("stop").hidden = !controlState;
+    if (controlState) {
+      const ack = status.control_ack;
+      $("pause").disabled = controlBusy || controlState === "stop" || controlState !== ack;
+      $("stop").disabled = controlBusy || controlState === "stop";
+      $("pause").textContent = controlState === "pause" ? "继续采样" : "暂停采样";
+      if (controlState === "stop") $("state").textContent = "正在终止";
+      else if (controlState !== ack) $("state").textContent = controlState === "pause" ? "正在暂停" : "正在继续";
+      else if (controlState === "pause") $("state").textContent = "已暂停";
+    }
     $("job").textContent = `任务 ${current.id.slice(0, 8)}`;
     $("log").textContent = status.stderr_tail || status.stdout_tail || "—";
     const matches = [...(status.stderr_tail || "").matchAll(/AEC < (\d+)\/(\d+)/g)];
@@ -165,6 +239,12 @@ async function refresh() {
     if (status.state === "succeeded") {
       $("progress").max = current.count; $("progress").value = current.count;
       $("progressText").textContent = `${current.count} / ${current.count} 个周期`;
+      await fetchResult(!current.downloaded);
+      setBusy(false);
+      return;
+    }
+    if (status.state === "stopped") {
+      $("result").textContent = "已提前终止；将下载并分析已有数据，不视为完整录制。";
       await fetchResult(!current.downloaded);
       setBusy(false);
       return;
@@ -186,10 +266,12 @@ async function refresh() {
       setBusy(true);
       return;
     }
+    if (status.state === "running") await updateLive();
     setBusy(true);
     timer = setTimeout(refresh, 1000);
   } catch (error) {
     setBusy(true);
+    $("pause").hidden = true; $("stop").hidden = true; controlState = null;
     $("result").textContent = "无法查询任务状态；命令可能仍在执行。请点击检查状态，不要重复提交。";
     $("retry").textContent = "检查状态";
     $("retry").hidden = false; $("abandon").hidden = false;
@@ -214,7 +296,7 @@ $("start").onclick = async () => {
     current = {id: job.id, filename, count: Number(count), downloaded: false};
     save();
     rememberJob($("device").textContent, job.id);
-    resultBlob = null; csvText = null; $("download").hidden = true; $("retry").hidden = true; $("abandon").hidden = true;
+    resultBlob = null; csvText = null; resetLive(); $("download").hidden = true; $("retry").hidden = true; $("abandon").hidden = true;
     $("retry").textContent = "重新获取并分析"; $("progress").value = 0;
     $("progressText").textContent = "等待设备执行"; $("state").textContent = "提交中";
     $("job").textContent = `任务 ${job.id.slice(0, 8)}`; $("log").textContent = "—";
@@ -227,6 +309,22 @@ $("start").onclick = async () => {
     await refresh();
   } catch (error) { setBusy(false); showError(error); }
 };
+async function control(action) {
+  if (!current || controlBusy) return;
+  if (action === "stop" && !confirm("提前终止采样？已采集数据会保留，但录制不完整。")) return;
+  controlBusy = true; $("pause").disabled = true; $("stop").disabled = true;
+  try {
+    await json(`/jobs/${current.id}/control`, "POST", {action});
+    clearTimeout(timer);
+    await refresh();
+  } catch (error) {
+    showError(error);
+    clearTimeout(timer);
+    await refresh();
+  } finally { controlBusy = false; }
+}
+$("pause").onclick = () => control(controlState === "pause" ? "resume" : "pause");
+$("stop").onclick = () => control("stop");
 $("retry").onclick = async () => {
   $("error").textContent = "";
   $("retry").disabled = true;
@@ -253,13 +351,26 @@ window.addEventListener("message", event => {
   if (event.data.type === "aec-viewer-ready") { viewerReady = true; sendToViewer(); }
   if (event.data.type === "aec-viewer-result" && current && event.data.id === current.id) {
     if (event.data.error) {
-      $("result").textContent = "CSV 已获取，但分析失败。";
-      showError(new Error(event.data.error));
-    } else $("result").textContent = "CSV 已获取，分析完成。浏览器若未保存文件，可点击再次下载。";
+      if (event.data.live) {
+        live.disabled = true;
+        $("liveStatus").textContent = `实时预览分析失败：${event.data.error}。采集继续，完成后仍可分析完整文件。`;
+      } else {
+        $("result").textContent = "CSV 已获取，但分析失败。";
+        showError(new Error(event.data.error));
+      }
+    } else if (!event.data.live) $("result").textContent = lastState === "stopped"
+      ? "已提前终止：部分 CSV 已获取并分析；若浏览器未保存，可再次下载。"
+      : "CSV 已获取，分析完成。浏览器若未保存文件，可点击再次下载。";
   }
 });
 $("viewer").src = "/aec-viewer";
 estimate();
+resetLive();
+if (liveMode) {
+  $("heading").textContent = "DE100 AE 在线实时录制";
+  $("liveStatus").hidden = false;
+  $("analysisHelp").textContent = "采集中约每秒更新曲线；窗口最多显示最新 1200 条采样，完成后自动加载完整 CSV。";
+}
 if (window.parent !== window && location.origin !== "null") {
   $("back").hidden = true;
   const reportHeight = () => window.parent.postMessage(
@@ -271,7 +382,7 @@ if (window.parent !== window && location.origin !== "null") {
   try {
     const config = await json("/config");
     $("device").textContent = config.device;
-    key = "gm86x-ae-record:" + config.device;
+    key = (liveMode ? "gm86x-ae-live:" : "gm86x-ae-record:") + config.device;
     const saved = JSON.parse(sessionStorage.getItem(key) || "null");
     if (saved && /^[0-9a-f]{32}$/.test(saved.id) &&
         /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(saved.filename) &&

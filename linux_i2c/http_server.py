@@ -1,3 +1,4 @@
+import base64
 import http.server
 import json
 import os
@@ -15,6 +16,7 @@ import uuid
 MAX_BODY = 16 * 1024 * 1024
 MAX_JSON = 65536
 MAX_JOBS = 100
+MAX_CHUNK = 65536
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\Z")
 RESERVED = {"__stdout", "__stderr"}
 root = tempfile.mkdtemp(prefix="gm86x-http-")
@@ -46,7 +48,28 @@ def send_job(sock, job):
     if length > MAX_JSON:
         raise RuntimeError("invalid device worker response length")
     message = recv_exact(sock, length).decode("utf-8", "replace")
-    return status == 0, message
+    if status not in (0, 1, 2):
+        raise RuntimeError("invalid device worker status")
+    return status, message
+
+
+def set_control(job, value):
+    path = job["directory"] + ".control"
+    temporary = path + ".tmp"
+    with open(temporary, "w", encoding="ascii") as stream:
+        stream.write(value + "\n")
+    os.replace(temporary, path)
+
+
+def acknowledged_control(job):
+    try:
+        with open(job["directory"] + ".ack", encoding="ascii") as stream:
+            value = stream.read().strip()
+    except FileNotFoundError:
+        return None
+    if value not in ("run", "pause", "stop"):
+        raise RuntimeError("invalid AEC control acknowledgement")
+    return value
 
 
 def worker_loop(sock):
@@ -56,7 +79,7 @@ def worker_loop(sock):
         with lock:
             job["state"] = "running"
         try:
-            success, message = send_job(sock, job)
+            status, message = send_job(sock, job)
         except (OSError, RuntimeError) as error:
             with lock:
                 worker_error = str(error)
@@ -72,7 +95,7 @@ def worker_loop(sock):
             print("Device worker failed:", error, file=sys.stderr, flush=True)
             return
         with lock:
-            job["state"] = "succeeded" if success else "failed"
+            job["state"] = ("succeeded", "failed", "stopped")[status]
             job["error"] = message
 
 
@@ -175,6 +198,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply(201, {"id": job_id, "state": "pending"})
             return
         job, parts = self.route()
+        if job and len(parts) == 4 and parts[3] == "control":
+            body = json.loads(self.body(MAX_JSON, "application/json"))
+            if not isinstance(body, dict) or set(body) != {"action"} or body["action"] not in ("pause", "resume", "stop"):
+                raise ValueError("expected action pause, resume or stop")
+            with lock:
+                if job["state"] != "running" or job.get("command") != "de100-record-aec":
+                    self.reply(409, {"error": "only a running AEC recording can be controlled"})
+                    return
+                if job["control"] == "stop":
+                    self.reply(409, {"error": "stop already requested"})
+                    return
+                requested = {"pause": "pause", "resume": "run", "stop": "stop"}[body["action"]]
+                set_control(job, requested)
+                job["control"] = requested
+            self.reply(202, {"id": job["id"], "control": requested})
+            return
         if not job or len(parts) != 4 or parts[3] != "run":
             self.reply(404, {"error": "unknown endpoint or job"})
             return
@@ -194,6 +233,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if worker_error:
                 self.reply(503, {"error": "device worker unavailable: " + worker_error})
                 return
+            if command == "de100-record-aec":
+                set_control(job, "run")
+                job["control"] = "run"
             job.update(command=command, args=args, state="queued")
             pending.put(job)
         self.reply(202, {"id": job["id"], "state": "queued"})
@@ -229,9 +271,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not job:
             self.reply(404, {"error": "unknown endpoint or job"})
             return
+        if (len(parts) == 7 and parts[3] == "files" and safe_name(parts[4])
+                and parts[5] == "chunks"):
+            if not re.fullmatch(r"[0-9]{1,16}", parts[6]):
+                raise ValueError("invalid file offset")
+            offset = int(parts[6])
+            if offset > 9007199254740991:
+                raise ValueError("file offset exceeds supported range")
+            try:
+                stream, size = open_regular(os.path.join(job["directory"], parts[4]))
+            except FileNotFoundError:
+                self.reply(404, {"error": "file not found"})
+                return
+            with stream:
+                if offset > size:
+                    self.reply(416, {"error": "file offset exceeds current size"})
+                    return
+                stream.seek(offset)
+                expected = min(MAX_CHUNK, size - offset)
+                data = stream.read(expected)
+                if len(data) != expected:
+                    raise RuntimeError("file changed while reading chunk")
+            self.reply(200, {"offset": offset, "next_offset": offset + len(data),
+                             "size": size, "data": base64.b64encode(data).decode("ascii")})
+            return
         if len(parts) == 3:
             with lock:
                 result = {key: job[key] for key in ("id", "state", "error")}
+                if job.get("command") == "de100-record-aec":
+                    result["control"] = job["control"]
+                    result["control_ack"] = acknowledged_control(job)
             result["stdout_tail"] = tail(os.path.join(job["directory"], "__stdout"))
             result["stderr_tail"] = tail(os.path.join(job["directory"], "__stderr"))
             self.reply(200, result)
@@ -285,6 +354,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.reply(409, {"error": "cannot delete a running or queued job"})
                 return
             shutil.rmtree(job["directory"])
+            for suffix in (".control", ".ack", ".ack.tmp"):
+                try:
+                    os.unlink(job["directory"] + suffix)
+                except FileNotFoundError:
+                    pass
             del jobs[job["id"]]
         self.reply(200, {"deleted": job["id"]})
 

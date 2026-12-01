@@ -2,15 +2,23 @@
 #include "protocol.hpp"
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ostream>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace gm86x {
+enum class AecControl { run, pause, stop };
+class AecStopped final : public std::runtime_error {
+public:
+    AecStopped() : std::runtime_error("AEC recording stopped by user") {}
+};
+
 struct CommandContext {
     ProtocolClient &client;
     std::uint8_t sequence = 1;
@@ -18,6 +26,7 @@ struct CommandContext {
     bool end_update = false;
     std::size_t max_control_transfer_size = 8192;
     std::size_t max_response_payload_size = 8192;
+    std::function<AecControl()> aec_control{};
 };
 
 class CommandGroup {

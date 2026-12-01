@@ -14,7 +14,8 @@ from urllib.parse import urlsplit
 MAX_UPLOAD = 16 * 1024 * 1024
 MAX_JSON = 65536
 JOB_PATH = re.compile(
-    r"/jobs(?:/[0-9a-f]{32}(?:/run|/files(?:/[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?)?)?\Z"
+    r"/jobs(?:/[0-9a-f]{32}(?:/run|/control|/files(?:/[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"
+    r"(?:/chunks/[0-9]{1,16})?)?)?)?\Z"
 )
 
 
@@ -59,7 +60,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.command == "GET" and self.path == "/aec-viewer":
             self.response(200, self.server.viewer, "text/html; charset=utf-8")
             return
-        if self.command == "GET" and self.path == "/aec-record":
+        if self.command == "GET" and self.path in ("/aec-record", "/aec-record-live"):
             self.response(200, self.server.recorder, "text/html; charset=utf-8")
             return
         if not secrets.compare_digest(self.headers.get("X-Client-Token", ""), self.server.token):
@@ -71,6 +72,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path[4:]
         if not self.path.startswith("/api/") or not JOB_PATH.fullmatch(path):
             self.error_json(404, "unknown endpoint")
+            return
+        if "/chunks/" in path and self.command != "GET":
+            self.error_json(405, "chunks are read-only")
             return
         if self.command not in ("GET", "POST", "PUT", "DELETE"):
             self.error_json(405, "method not allowed")

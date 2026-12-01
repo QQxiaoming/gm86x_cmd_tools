@@ -30,7 +30,7 @@
   ul { padding-left: 20px; } li { margin: 6px 0; overflow-wrap: anywhere; } a { color: #175cd3; cursor: pointer; }
   details { margin-top: 14px; } summary { cursor: pointer; font-weight: 600; }
   [hidden] { display: none !important; }
-  #recorder { display: block; width: 100%; min-height: 1700px; border: 0; }
+  #recorder, #liveRecorder { display: block; width: 100%; min-height: 1700px; border: 0; }
   @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } body { padding: 12px; } }
 </style>
 </head>
@@ -42,6 +42,7 @@
 <nav id="aeSubtabs" aria-label="AE 调试功能" hidden>
   <button id="aeDiagnostics" type="button">基础调试</button>
   <button id="aeRecording" type="button">本地录制与分析</button>
+  <button id="aeLive" type="button">在线实时录制</button>
 </nav>
 <div id="mainLayout" class="layout">
 <section>
@@ -72,6 +73,9 @@
 </div>
 <section id="recordPanel" hidden>
   <iframe id="recorder" title="AE 录制与分析"></iframe>
+</section>
+<section id="livePanel" hidden>
+  <iframe id="liveRecorder" title="AE 在线实时录制"></iframe>
 </section>
 <script>
 const token = "__CLIENT_TOKEN__";
@@ -206,7 +210,7 @@ async function refresh() {
   }
   if ($("job").value !== id) return;
   pollingId = status.state === "queued" || status.state === "running" ? id : null;
-  const states = {pending: "待执行", queued: "排队中", running: "执行中", succeeded: "成功", failed: "失败"};
+  const states = {pending: "待执行", queued: "排队中", running: "执行中", succeeded: "成功", failed: "失败", stopped: "已提前终止"};
   $("state").textContent = states[status.state] || status.state;
   $("jobError").textContent = status.error || "";
   $("stdout").textContent = status.stdout_tail || "—";
@@ -249,15 +253,20 @@ function renderOperations() {
   $("aeSubtabs").hidden = !isAe;
   $("aeDiagnostics").setAttribute("aria-selected", String(aeTab === "diagnostics"));
   $("aeRecording").setAttribute("aria-selected", String(aeTab === "recording"));
-  if (isAe && aeTab === "recording") {
+  $("aeLive").setAttribute("aria-selected", String(aeTab === "live"));
+  if (isAe && (aeTab === "recording" || aeTab === "live")) {
+    const live = aeTab === "live";
+    const frame = $(live ? "liveRecorder" : "recorder");
     $("mainLayout").hidden = true;
-    $("recordPanel").hidden = false;
-    if (!$("recorder").getAttribute("src")) $("recorder").src = "/aec-record";
-    else $("recorder").contentWindow.postMessage({type: "aec-recorder-visible"}, location.origin);
+    $("recordPanel").hidden = live;
+    $("livePanel").hidden = !live;
+    if (!frame.getAttribute("src")) frame.src = live ? "/aec-record-live" : "/aec-record";
+    else frame.contentWindow.postMessage({type: "aec-recorder-visible"}, location.origin);
     return;
   }
   $("mainLayout").hidden = false;
   $("recordPanel").hidden = true;
+  $("livePanel").hidden = true;
   $("operation").replaceChildren();
   catalog[currentTab].operations.forEach((entry, index) => $("operation").add(new Option(entry.label, String(index))));
   renderFields();
@@ -333,6 +342,7 @@ function prepare(entry) {
 $("operation").onchange = renderFields;
 $("aeDiagnostics").onclick = () => { aeTab = "diagnostics"; renderOperations(); };
 $("aeRecording").onclick = () => { aeTab = "recording"; renderOperations(); };
+$("aeLive").onclick = () => { aeTab = "live"; renderOperations(); };
 $("run").onclick = () => action(async () => {
   const entry = activeOperation(), prepared = prepare(entry);
   for (const item of prepared.files) if (item.file.size > 16 * 1024 * 1024) throw new Error(`文件超过 16 MiB：${item.file.name}`);
@@ -359,10 +369,10 @@ $("remove").onclick = () => action(async () => {
 });
 renderTabs(); renderOperations();
 window.addEventListener("message", event => {
-  if (event.origin === location.origin && event.source === $("recorder").contentWindow &&
-      event.data && event.data.type === "aec-recorder-height" &&
-      Number.isFinite(event.data.height) && event.data.height >= 300)
-    $("recorder").style.height = `${Math.ceil(event.data.height)}px`;
+  if (event.origin !== location.origin || !event.data || event.data.type !== "aec-recorder-height" ||
+      !Number.isFinite(event.data.height) || event.data.height < 300) return;
+  for (const id of ["recorder", "liveRecorder"])
+    if (event.source === $(id).contentWindow) $(id).style.height = `${Math.ceil(event.data.height)}px`;
 });
 window.addEventListener("storage", event => {
   if (!storageKey || (event.key !== storageKey && event.key !== storageKey + ":labels")) return;

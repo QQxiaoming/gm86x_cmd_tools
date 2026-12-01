@@ -118,10 +118,18 @@ API (HTTP/1.0 or HTTP/1.1; JSON requests use `Content-Type: application/json`):
 3. `POST /jobs/<id>/run` with `{"command":"de100-dump-aec","args":["1"]}`
    queues the command. Only one job executes on the device at a time.
 4. `GET /jobs/<id>` returns `pending`, `queued`, `running`, `succeeded` or
-   `failed`, an error message, and the last 8192 bytes of stdout/stderr decoded
+   `failed` (or `stopped` for an interrupted AE recording), an error message, and the last 8192 bytes of stdout/stderr decoded
    as UTF-8. Poll until the job finishes; disconnecting a client does not cancel it.
+   For a running `de100-record-aec` job, `POST /jobs/<id>/control` with
+   `{"action":"pause"}`, `{"action":"resume"}`, or `{"action":"stop"}`
+   requests control. Status fields `control` and `control_ack` distinguish a
+   requested action from one observed by the recorder.
 5. `GET /jobs/<id>/files` lists regular files, including `__stdout` and
    `__stderr`. `GET /jobs/<id>/files/<name>` downloads a file as binary.
+   `GET /jobs/<id>/files/<name>/chunks/<offset>` reads up to 65536 bytes
+   starting at a decimal byte offset. It returns JSON fields `offset`,
+   `next_offset`, `size` (the file size observed at open), and `data`
+   (base64). An offset beyond the current size returns HTTP 416.
    `DELETE /jobs/<id>` removes a pending or finished job and its files;
    queued/running jobs cannot be deleted.
 
@@ -181,6 +189,22 @@ The viewer also accepts previously saved CSV files. Job IDs are retained in
 the browser's local storage, but the device service does not restore jobs
 after a restart. Use `--port 0` to choose an available local port, or specify
 another port explicitly.
+
+The separate online AE recording subtab incrementally reads the growing CSV
+and updates the graphs while recording. The preview retains the latest 1200
+samples; the complete CSV remains on the device service and is downloaded and
+analyzed after successful recording. Reloading an active tab re-reads the
+recording from the beginning. Online recording requires a device service
+rebuilt with the chunk API; if the API is unavailable, the recording can
+still finish and the complete CSV can be downloaded. Sampling, transport and
+UI refresh introduce latency, and the device executes jobs sequentially.
+Pause and stop take effect between complete sampling cycles; an in-flight
+device read cannot be interrupted. Pausing keeps the job and device connection
+occupied. Resuming continues the same recording and elapsed time includes the
+pause. Stop returns a `stopped` state and retains a partial CSV, which is not
+treated as a complete recording. If the last cycle finishes before the stop
+request is observed, the job may instead succeed. Closing the browser does
+not stop recording.
 
 The client listens only on localhost and forwards requests to the single
 device configured at startup. It does not add authentication or encryption to
