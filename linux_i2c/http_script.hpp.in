@@ -1,0 +1,4 @@
+#pragma once
+inline constexpr char gm86x_http_script[] = R"GM86X_HTTP(
+@GM86X_HTTP_SCRIPT@
+)GM86X_HTTP";

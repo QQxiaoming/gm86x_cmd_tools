@@ -87,6 +87,76 @@ frame number and `DEBUG_SEQ` cannot establish the number of missed frames.
 Matching MCU and DE100 patch builds are required; the protocol does not verify
 patch identity, so mismatched builds can produce misleading data.
 
+## Linux I2C HTTP service
+
+The full Linux I2C tool can hold one device connection and execute HTTP jobs
+sequentially. It requires `python3` at runtime; the standard-library service
+code is embedded in the binary. The upgrade-only and UVC tools do not support
+this mode.
+
+```sh
+gm86x_cmd_i2c_tools --sn CAMERA_SN serve --bind 0.0.0.0 --port 8080
+```
+
+The default bind address is `127.0.0.1` and the default port is 8080. Device
+selection and global options such as `--buffer-updates` are fixed at server
+startup; job arguments are command-specific, not global options. The I2C
+advisory lock is held for the life of the service.
+
+**Security:** HTTP has no authentication or encryption. Any reachable client
+can run all commands, including firmware updates, register writes and resets,
+and read or overwrite files accessible to the service account through command
+arguments. Bind to a trusted interface, use a firewall or an SSH tunnel, and
+run under a minimally privileged account. Do not expose this service to the
+internet or untrusted networks.
+
+API (HTTP/1.0 or HTTP/1.1; JSON requests use `Content-Type: application/json`):
+
+1. `POST /jobs` with `{}` creates a job and returns its `id`.
+2. Before starting, optionally upload each input file using
+   `PUT /jobs/<id>/files/<name>` with `Content-Type: application/octet-stream`.
+3. `POST /jobs/<id>/run` with `{"command":"de100-dump-aec","args":["1"]}`
+   queues the command. Only one job executes on the device at a time.
+4. `GET /jobs/<id>` returns `pending`, `queued`, `running`, `succeeded` or
+   `failed`, an error message, and the last 8192 bytes of stdout/stderr decoded
+   as UTF-8. Poll until the job finishes; disconnecting a client does not cancel it.
+5. `GET /jobs/<id>/files` lists regular files, including `__stdout` and
+   `__stderr`. `GET /jobs/<id>/files/<name>` downloads a file as binary.
+   `DELETE /jobs/<id>` removes a pending or finished job and its files;
+   queued/running jobs cannot be deleted.
+
+For example, from a client with `curl` and Python:
+
+```sh
+base=http://192.168.1.10:8080
+id=$(curl -sS -H 'Content-Type: application/json' -d '{}' "$base/jobs" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+curl -sS -H 'Content-Type: application/json' -d '{"command":"de100-record-aec","args":["1","--output","capture.csv","--count","120","--interval-ms","500"]}' "$base/jobs/$id/run"
+curl -sS "$base/jobs/$id"
+# After state becomes succeeded:
+curl -sS -o capture.csv "$base/jobs/$id/files/capture.csv"
+```
+
+For a file update, create a new job, upload the input before starting, and
+poll for completion as above:
+
+```sh
+id=$(curl -sS -H 'Content-Type: application/json' -d '{}' "$base/jobs" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+curl -sS -X PUT -H 'Content-Type: application/octet-stream' --data-binary @firmware.bin "$base/jobs/$id/files/fw.bin"
+curl -sS -H 'Content-Type: application/json' -d '{"command":"update-sys-file","args":["fw.bin"]}' "$base/jobs/$id/run"
+```
+
+Relative command paths resolve inside that job's directory. Upload/download
+names must be flat ASCII
+names consisting of letters, digits, `_`, `-`, and `.` and start with a
+letter, digit or `_`; nested paths and the reserved names `__stdout` and
+`__stderr` cannot be uploaded. Other server-side paths can still be passed
+directly to commands, but cannot be downloaded through this file API.
+Uploads are limited to 16 MiB each, JSON bodies to 64 KiB, and the service
+holds at most 100 jobs until deleted. The service prints the temporary job
+directory at startup. Job state is not recovered after restart; files are
+retained on disk unless the job was deleted. Interrupting the service can
+interrupt an active device operation, including an update.
+
 ## Linux I2C locking
 
 The I2C tool acquires an exclusive, nonblocking `flock(LOCK_EX | LOCK_NB)` on

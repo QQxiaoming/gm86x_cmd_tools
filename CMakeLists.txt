@@ -151,9 +151,13 @@ if(WIN32)
     target_link_libraries(gm89x_upgrade_uvc PRIVATE libusb setupapi advapi32)
     target_compile_definitions(gm89x_upgrade_uvc PRIVATE NOMINMAX)
 else()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/linux_i2c/http_server.py")
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/linux_i2c/http_server.py" GM86X_HTTP_SCRIPT)
+    configure_file(linux_i2c/http_script.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/http_script.hpp" @ONLY)
     add_executable(gm86x_cmd_i2c_tools 
         linux_i2c/linux_i2c.cpp
         linux_i2c/media_discovery.cpp
+        linux_i2c/http_server.cpp
         linux_i2c/main.cpp)
     gm86x_configure_build_info(gm86x_cmd_i2c_tools)
     target_link_libraries(gm86x_cmd_i2c_tools PRIVATE gm86x_core)
@@ -165,6 +169,7 @@ else()
         linux_i2c/media_discovery.cpp
         linux_i2c/main.cpp)
     gm89x_configure_upgrade_tool(gm89x_upgrade_i2c i2c)
+    target_compile_definitions(gm89x_upgrade_i2c PRIVATE GM86X_UPGRADE_ONLY)
 
     find_package(PkgConfig)
     if(PkgConfig_FOUND)

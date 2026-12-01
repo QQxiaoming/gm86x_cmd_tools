@@ -5,6 +5,9 @@
 #include "media_discovery.hpp"
 #include "protocol.hpp"
 #include "linux_i2c.hpp"
+#ifndef GM86X_UPGRADE_ONLY
+#include "http_server.hpp"
+#endif
 #include <chrono>
 #include <iostream>
 #include <sstream>
@@ -23,6 +26,9 @@ Global options:
     --list-devices           list candidate devices and their camera serial numbers
     -s, --scan <0|1>         resolve I2C bus/address from /dev/media*)";
 	gm86x::CommandDispatcher::print_help(name);
+#ifndef GM86X_UPGRADE_ONLY
+    std::cout << "\n    serve [--bind <ipv4>] [--port <port>]  run HTTP server (Linux I2C)\n";
+#endif
 }
 
 int main(int argc, char **argv) {
@@ -179,6 +185,26 @@ int main(int argc, char **argv) {
         if (wait_state)
             client.set_wait_state(*wait_state);
         gm86x::CommandContext context{client, sequence, buffer_updates, end_update};
+#ifndef GM86X_UPGRADE_ONLY
+        if (std::string(argv[index]) == "serve") {
+            std::string bind_address = "127.0.0.1";
+            std::uint16_t port = 8080;
+            for (std::size_t i = 0; i < args.size(); ++i) {
+                const auto &option = args[i];
+                if (option != "--bind" && option != "--port")
+                    throw std::invalid_argument("unknown serve option: " + option);
+                if (++i == args.size())
+                    throw std::invalid_argument(option + " requires a value");
+                if (option == "--bind")
+                    bind_address = args[i];
+                else {
+                    port = gm86x::parse_u16(args[i]);
+                    if (port == 0) throw std::invalid_argument("serve port must be nonzero");
+                }
+            }
+            return gm86x::run_http_server(context, bind_address, port);
+        }
+#endif
         gm86x::CommandDispatcher dispatcher(context);
         return dispatcher.run(argv[index], args);
     } catch (const std::exception &error) {
