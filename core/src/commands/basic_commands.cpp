@@ -1,5 +1,6 @@
 #include "basic_commands.hpp"
 
+#include "app_error.h"
 #include "bytes.hpp"
 
 #include <algorithm>
@@ -13,6 +14,21 @@
 #include <thread>
 
 namespace gm86x::detail {
+
+struct IspVersion {
+    std::string current;
+    std::string expected;
+};
+
+static IspVersion parse_isp_version(const std::vector<std::uint8_t> &payload) {
+    IspVersion version{ascii(payload), {}};
+    const auto separator = std::find(payload.begin(), payload.end(), 0);
+    if (separator != payload.end() && separator + 1 != payload.end()) {
+        const auto offset = static_cast<std::size_t>(separator - payload.begin()) + 1;
+        version.expected = ascii(payload, offset, payload.size() - offset);
+    }
+    return version;
+}
 
 void BasicCommandGroup::print_probe(const std::vector<std::uint8_t> &data) const {
     print_section("probe");
@@ -447,8 +463,11 @@ bool BasicCommandGroup::try_run(std::string_view name_view, const std::vector<st
         if (response.status != 0)
             return true;
         if (!response.payload.empty()) {
+            const auto version = parse_isp_version(response.payload);
             print_section("isp-get-version");
-            print_field("version") << ascii(response.payload) << '\n';
+            print_field("version") << version.current << '\n';
+            if (!version.expected.empty())
+                print_field("expected_version") << version.expected << '\n';
         }
         return true;
     }
@@ -498,6 +517,19 @@ bool BasicCommandGroup::try_run(std::string_view name_view, const std::vector<st
         print_field("HardWareVersion", 15) << hardwareVersion << '\n';
         print_field("FirmwareVersion", 15) << firmwareVersion << '\n';
         print_field("ErrCode", 15) << "0x" << std::hex << errcode << std::dec << '\n';
+        const auto isp_response = context_.client.command(context_.sequence, GMSL_COMMAND_ISP_GET_VERSION);
+        if (isp_response.status == APP_ERROR_PROTOCOL_BAD_COMMAND ||
+            isp_response.status == APP_ERROR_ISP_NOT_READY ||
+            isp_response.status == APP_ERROR_ISP_NOT_IMPLEMENTED) {
+            print_field("ISPVersion", 18) << "unavailable (" << format_status(isp_response.status) << ")\n";
+        } else if (isp_response.status != APP_ERROR_OK) {
+            throw std::runtime_error("ISP version read failed: " + format_status(isp_response.status));
+        } else {
+            const auto version = parse_isp_version(isp_response.payload);
+            print_field("ISPVersion", 18) << (version.current.empty() ? "unavailable" : version.current) << '\n';
+            if (!version.expected.empty())
+                print_field("ISPExpectedVersion", 18) << version.expected << '\n';
+        }
         return true;
     }
     if (name == "percipio-debug-unlock" || name == "percipio-debug-lock") {

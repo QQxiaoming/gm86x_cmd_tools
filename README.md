@@ -13,6 +13,13 @@ by the chip's 12-byte UID in uppercase hexadecimal, in UID address order. This
 is a recovery identifier, not the normal camera serial. Older BOOT firmware may
 not support reading it. Help, version and offline commands do not access a device.
 
+`isp-get-version` displays the current ISP version and, when provided by the
+MCU firmware, its configured `expected_version`. Older firmware and ISP models
+without a configured expected version display only the current version.
+`get-hw-info` also displays the current ISP version and the expected version
+when available. It reports `ISPVersion` as unavailable if the device has no
+version, the ISP is not ready, or the firmware does not support the command.
+
 ## AEC diagnostics
 
 ```sh
