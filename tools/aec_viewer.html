@@ -14,7 +14,7 @@ h1 { margin: 0 0 8px; font-size: 23px; }
 button, select, input { font: inherit; }
 #position { flex: 1; min-width: 180px; }
 #error { color: #b31b1b; white-space: pre-wrap; }
-#info, #summary { white-space: pre-wrap; line-height: 1.6; }
+#info, #summary, #diagnosis { white-space: pre-wrap; line-height: 1.6; }
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 10px; }
 .chart { background: white; border-radius: 6px; padding: 10px; }
 canvas { width: 100%; height: 210px; display: block; }
@@ -46,6 +46,7 @@ canvas { width: 100%; height: 210px; display: block; }
 </div>
 <div id="error" role="alert"></div>
 <div id="summary" class="panel">加载采样后显示当前通道的统计摘要。</div>
+<div id="diagnosis" class="panel">加载采样后显示诊断信息。</div>
 <div id="info" class="panel">请选择由 de100-record-aec 生成的 CSV 文件。</div>
 <div class="charts">
   <div class="chart"><strong>亮度（原始值）</strong>
@@ -58,9 +59,19 @@ canvas { width: 100%; height: 210px; display: block; }
     <div class="legend-hint">曲线可能重合；可取消勾选以单独查看。数值对应当前选中的采样。</div>
     <canvas id="luma"></canvas>
   </div>
+  <div class="chart"><strong>亮度误差与阈值（原始值）</strong>
+    <div class="legend chart-legend">
+      <label><input type="checkbox" data-error="value" checked><span class="swatch" style="border-color:#1266c5"></span>当前－目标 <output id="error-value">--</output></label>
+      <label><input type="checkbox" data-error="stable" checked><span class="swatch target" style="border-color:#00805a"></span>稳定阈值 ± <output id="error-stable">--</output></label>
+      <label><input type="checkbox" data-error="unstable" checked><span class="swatch global" style="border-color:#b42318"></span>失稳阈值 ± <output id="error-unstable">--</output></label>
+    </div>
+    <div class="legend-hint">配置阈值仅供参考；稳定状态还受前一状态和场景检测影响。</div>
+    <canvas id="errorChart"></canvas>
+  </div>
   <div class="chart"><strong>曝光（行）</strong>
     <div class="legend chart-legend">
       <label><input type="checkbox" data-exposure="current" checked><span class="swatch" style="border-color:#1266c5"></span>当前曝光 <output id="exposure-current">--</output></label>
+      <label><input type="checkbox" data-exposure="limit" checked><span class="swatch target" style="border-color:#b42318"></span>曝光上限 <output id="exposure-limit">--</output></label>
     </div>
     <div class="legend-hint">当前选中采样的曝光行数（U.4 换算）。</div>
     <canvas id="exposure"></canvas>
@@ -70,6 +81,8 @@ canvas { width: 100%; height: 210px; display: block; }
       <label><input type="checkbox" data-gain="total" checked><span class="swatch" style="border-color:#1266c5"></span>总增益 <output id="gain-total">--</output></label>
       <label><input type="checkbox" data-gain="sensor" checked><span class="swatch target" style="border-color:#c25b00"></span>Sensor <output id="gain-sensor">--</output></label>
       <label><input type="checkbox" data-gain="isp" checked><span class="swatch global" style="border-color:#00805a"></span>ISP <output id="gain-isp">--</output></label>
+      <label><input type="checkbox" data-gain="limit" checked><span class="swatch target" style="border-color:#b42318"></span>总增益上限 <output id="gain-limit">--</output></label>
+      <label><input type="checkbox" data-gain="sensorLimit" checked><span class="swatch global" style="border-color:#8034a8"></span>Sensor 上限 <output id="gain-sensorLimit">--</output></label>
     </div>
     <div class="legend-hint">曲线可能重合；可取消勾选以单独查看。数值对应当前选中的采样。</div>
     <canvas id="gain"></canvas>
@@ -150,6 +163,32 @@ function parseCsv(text) {
 
 function signed32(value) { return value > 0x7fffffff ? value - 0x100000000 : value; }
 function ratio(row) { return (row.debug_valid & 2) ? signed32(row.debug_ratio) / 64 : null; }
+function threshold(row, key) {
+  return Number.isInteger(row.stable_threshold) && Number.isInteger(row.unstable_threshold) &&
+    row.stable_threshold <= row.unstable_threshold ? row[key] : null;
+}
+function upperLimit(row, value, max, min) {
+  if (!Number.isInteger(row[value]) || !Number.isInteger(row[max]) || row[max] === 0 ||
+      (min && (!Number.isInteger(row[min]) || row[min] > row[max]))) return null;
+  return row[max];
+}
+function atLimit(row, value, max, min) {
+  const limit = upperLimit(row, value, max, min);
+  return limit === null ? null : row[value] >= limit;
+}
+function highlightState(row) {
+  if (!Number.isInteger(row.avg_new_mode) || !Number.isInteger(row.auto_target)) return "配置不可用";
+  return row.avg_new_mode && row.auto_target ? "检测启用" : "检测未启用";
+}
+function clockWarning(group) {
+  const first = group[0], minTime = Date.UTC(2020, 0, 1), maxTime = Date.now() + 86400000;
+  if (group.some(row => row.start_unix_ms < minTime || row.start_unix_ms > maxTime))
+    return "采集端墙钟时间异常；请校时。回放使用单调 elapsed_ms。";
+  if (group.some(row => Math.abs((row.start_unix_ms - first.start_unix_ms) -
+                                (row.elapsed_ms - first.elapsed_ms)) > 5000))
+    return "采集端墙钟与单调时间相差超过 5 秒；可能发生校时，回放使用 elapsed_ms。";
+  return "";
+}
 function stop() { if (timer !== null) cancelAnimationFrame(timer); timer = null; $("play").textContent = "播放"; }
 function chooseChannel() {
   stop();
@@ -184,6 +223,40 @@ function summarize() {
     `稳定标志为非零：${stable}/${rows.length}；比例 DEBUG 有效：${valid}/${rows.length}` +
     (livePreview ? "\n实时预览：统计仅包含当前窗口内的采样。" :
       (incomplete ? "\n警告：录制不完整，统计仅基于已采集数据。" : ""));
+
+  const count = (name, value, max, min) => {
+    const observed = rows.map(row => atLimit(row, value, max, min)).filter(value => value !== null);
+    return observed.length ? `${name}达到上限：${observed.filter(Boolean).length}/${observed.length} 条` :
+      `${name}上限不可用`;
+  };
+  const withThresholds = rows.filter(row => threshold(row, "stable_threshold") !== null);
+  const inStable = withThresholds.filter(row => Math.abs(row.current_avg - row.current_target_y) < row.stable_threshold).length;
+  const inHysteresis = withThresholds.filter(row => {
+    const error = Math.abs(row.current_avg - row.current_target_y);
+    return error >= row.stable_threshold && error <= row.unstable_threshold;
+  }).length;
+  const beyondUnstable = withThresholds.length - inStable - inHysteresis;
+  const limitsKnown = rows.filter(row => atLimit(row, "exposure_u4", "max_exposure_u4", "min_exposure_u4") !== null &&
+    atLimit(row, "total_gain_u5", "max_gain_u5", "min_gain_u5") !== null);
+  const darkAndLimited = limitsKnown.filter(row => row.current_avg < row.current_target_y &&
+    atLimit(row, "exposure_u4", "max_exposure_u4", "min_exposure_u4") &&
+    atLimit(row, "total_gain_u5", "max_gain_u5", "min_gain_u5")).length;
+  const highlightEnabled = rows.filter(row => highlightState(row) === "检测启用").length;
+  const highlightDisabled = rows.filter(row => highlightState(row) === "检测未启用").length;
+  const warning = clockWarning(rows);
+  $("diagnosis").textContent =
+    `诊断（按采样条数统计，不代表逐帧占比）\n` +
+    (withThresholds.length ?
+      `亮度误差：稳定阈值内 ${inStable}/${withThresholds.length}；滞回区 ${inHysteresis}/${withThresholds.length}；超过失稳阈值 ${beyondUnstable}/${withThresholds.length}。阈值来自配置，状态判断还依赖前一状态和场景检测。\n` :
+      "稳定/失稳阈值不可用或配置无效。\n") +
+    [count("曝光", "exposure_u4", "max_exposure_u4", "min_exposure_u4"),
+     count("总增益", "total_gain_u5", "max_gain_u5", "min_gain_u5"),
+     count("Sensor 增益", "sensor_gain_u5", "max_sensor_gain_u5")].join("；") + "\n" +
+    (limitsKnown.length ? `低于目标且曝光和总增益均达上限：${darkAndLimited}/${limitsKnown.length} 条；这是受限现象，不单独证明原因。\n` :
+      "曝光/总增益同时受限情况不可用。\n") +
+    `小面积高光检测：启用 ${highlightEnabled} 条、未启用 ${highlightDisabled} 条、配置不可用 ${rows.length - highlightEnabled - highlightDisabled} 条；标志非零 ${rows.filter(row => row.small_highlight !== 0).length} 条。\n` +
+    "当前 CSV 不包含 5×5 块亮度、权重及关注区，无法分析块分布。软件寄存器与 DEBUG 快照不保证同帧。\n" +
+    (warning ? `时间警告：${warning}` : "时间轴使用采集端单调 elapsed_ms；墙钟不能保证与画面同步。");
 }
 
 function chart(id, series, selected) {
@@ -256,7 +329,7 @@ function render() {
     `主机时间 ${new Date(row.start_unix_ms).toISOString()}\n` +
     `目标/当前亮度: ${row.current_target_y} / ${row.current_avg}（原始值）　曝光: ${(row.exposure_u4 / 16).toFixed(3)} 行　` +
     `总/sensor/ISP 增益: ${(row.total_gain_u5 / 32).toFixed(3)} / ${(row.sensor_gain_u5 / 32).toFixed(3)} / ${(row.isp_gain_u2 / 4).toFixed(3)}\n` +
-    `稳定: ${row.stable}　小面积高光: ${row.small_highlight}　DEBUG_SEQ: ${row.debug_seq}　有效位: 0x${valid.toString(16)}　` +
+    `稳定: ${row.stable}　小面积高光: ${row.small_highlight}（${highlightState(row)}）　DEBUG_SEQ: ${row.debug_seq}　有效位: 0x${valid.toString(16)}　` +
     `ratio: ${r === null ? "不可用" : r.toFixed(3)}　模式: ${r === null ? "不可用" : (modes[row.debug_mode] || `未知(${row.debug_mode})`)}`;
   const expected = row.requested_cycles * (row.requested_channels === 0 ? 2 : 1);
   if (livePreview)
@@ -272,11 +345,29 @@ function render() {
   ];
   for (const series of lumaSeries) $(`luma-${series.key}`).textContent = series.value(row);
   chart("luma", lumaSeries.filter(series => document.querySelector(`[data-luma="${series.key}"]`).checked), row);
-  const exposureSeries = [{key:"current", color:blue, value:r=>r.exposure_u4 / 16}];
+  const errorSeries = [
+    {key:"value", color:blue, value:r=>r.current_avg - r.current_target_y},
+    {key:"stable", color:green, dash:[8,4], value:r=>threshold(r, "stable_threshold")},
+    {key:"stable", color:green, dash:[8,4], value:r=>{ const v = threshold(r, "stable_threshold"); return v === null ? null : -v; }},
+    {key:"unstable", color:"#b42318", dash:[2,4], value:r=>threshold(r, "unstable_threshold")},
+    {key:"unstable", color:"#b42318", dash:[2,4], value:r=>{ const v = threshold(r, "unstable_threshold"); return v === null ? null : -v; }},
+  ];
+  for (const item of errorSeries) {
+    const value = item.value(row);
+    $(`error-${item.key}`).textContent = value === null ? "不可用" :
+      (item.key === "value" ? value : Math.abs(value));
+  }
+  chart("errorChart", errorSeries.filter(item => document.querySelector(`[data-error="${item.key}"]`).checked), row);
+  const exposureSeries = [
+    {key:"current", color:blue, value:r=>r.exposure_u4 / 16},
+    {key:"limit", color:"#b42318", dash:[8,4], value:r=>{ const v = upperLimit(r, "exposure_u4", "max_exposure_u4", "min_exposure_u4"); return v === null ? null : v / 16; }},
+  ];
   const gainSeries = [
     {key:"total", color:blue, value:r=>r.total_gain_u5 / 32},
     {key:"sensor", color:orange, dash:[8,4], value:r=>r.sensor_gain_u5 / 32},
     {key:"isp", color:green, dash:[2,4], value:r=>r.isp_gain_u2 / 4},
+    {key:"limit", color:"#b42318", dash:[8,4], value:r=>{ const v = upperLimit(r, "total_gain_u5", "max_gain_u5", "min_gain_u5"); return v === null ? null : v / 32; }},
+    {key:"sensorLimit", color:purple, dash:[2,4], value:r=>{ const v = upperLimit(r, "sensor_gain_u5", "max_sensor_gain_u5"); return v === null ? null : v / 32; }},
   ];
   const ratioSeries = [{key:"value", color:blue, value:ratio}];
   for (const [id, series] of [["exposure", exposureSeries], ["gain", gainSeries], ["ratio", ratioSeries]]) {
@@ -287,7 +378,7 @@ function render() {
     chart(id, series.filter(item => document.querySelector(`[data-${id}="${item.key}"]`).checked), row);
   }
   $("ratio-mode").textContent = r === null ? "不可用" : (modes[row.debug_mode] || `未知(${row.debug_mode})`);
-  $("ratio-highlight").textContent = row.small_highlight ? "是" : "否";
+  $("ratio-highlight").textContent = `${row.small_highlight ? "是" : "否"}（${highlightState(row)}）`;
 }
 
 function loadCsv(text, live = false) {
@@ -296,12 +387,14 @@ function loadCsv(text, live = false) {
   stop(); allRows = []; rows = []; $("play").disabled = true; $("position").disabled = true;
   $("channel").replaceChildren(); $("error").textContent = "";
   $("summary").textContent = "加载采样后显示当前通道的统计摘要。";
+  $("diagnosis").textContent = "加载采样后显示诊断信息。";
   $("info").textContent = "请选择由 de100-record-aec 生成的 CSV 文件。";
   $("time").textContent = "--";
   for (const key of ["current", "target", "global", "attention"]) $(`luma-${key}`).textContent = "--";
-  for (const id of ["exposure-current", "gain-total", "gain-sensor", "gain-isp",
+  for (const id of ["error-value", "error-stable", "error-unstable", "exposure-current", "exposure-limit",
+                    "gain-total", "gain-sensor", "gain-isp", "gain-limit", "gain-sensorLimit",
                     "ratio-value", "ratio-mode", "ratio-highlight"]) $(id).textContent = "--";
-  for (const id of ["luma", "exposure", "gain", "ratio"]) {
+  for (const id of ["luma", "errorChart", "exposure", "gain", "ratio"]) {
     const canvas = $(id); canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
   }
   try {
@@ -349,7 +442,7 @@ if (window.parent !== window && location.origin !== "null")
   window.parent.postMessage({type: "aec-viewer-ready"}, location.origin);
 $("channel").addEventListener("change", chooseChannel);
 $("luma").parentElement.querySelectorAll("[data-luma]").forEach(input => input.addEventListener("change", render));
-document.querySelectorAll("[data-exposure], [data-gain], [data-ratio]").forEach(input => input.addEventListener("change", render));
+document.querySelectorAll("[data-error], [data-exposure], [data-gain], [data-ratio]").forEach(input => input.addEventListener("change", render));
 $("position").addEventListener("input", () => { stop(); render(); });
 $("play").addEventListener("click", () => {
   if (timer !== null) { stop(); return; }

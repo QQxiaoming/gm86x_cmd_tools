@@ -102,6 +102,28 @@ const catalog = [
   ]},
   {label: "AE 调试", operations: [
     operation("读取 AE 状态", "de100-dump-aec", [channel()], {description: "只读采样当前曝光、增益、亮度和调试状态。默认读取通道 1。"}),
+    operation("读取 AE 使能状态", "gige-read-u32", [], {
+      argsPrefix: ["0x03820004"],
+      description: "读取 DE100 AE 开关。右侧任务输出中 value 为 1 表示已使能，0 表示未使能。",
+    }),
+    operation("设置 AE 使能", "gige-write-u32", [
+      input("enable", "AE 开关", {choices: [["1", "使能 AE"], ["0", "关闭 AE"]]}),
+    ], {
+      argsPrefix: ["0x03820004"],
+      description: "设置 DE100 AE 总开关，不按通道独立设置。设置后建议重新读取使能状态确认；录制期间任务会排队到录制结束。",
+      danger: "将修改 AE 开关，可能改变画面曝光。由关闭切换为使能时，固件会重新初始化曝光和增益。",
+    }),
+    operation("读取目标亮度", "gige-read-u32", [], {
+      argsPrefix: ["0x03820080"],
+      description: "读取 DE100 当前 AE 参考传感器的目标亮度，范围 0–1023。右侧任务输出中的 value 即读取值。",
+    }),
+    operation("设置目标亮度", "gige-write-u32", [
+      input("target", "目标亮度", {defaultValue: "512", min: 0, max: 1023, help: "十进制整数 0–1023。设置后建议重新读取目标亮度确认。"}),
+    ], {
+      argsPrefix: ["0x03820080"],
+      description: "修改 DE100 当前 AE 参考传感器的目标亮度；此接口不按通道独立设置。AE 录制期间任务会排队，录制结束后才执行。",
+      danger: "将修改 AE 目标亮度，可能改变画面曝光。",
+    }),
     operation("读取 DE100 统计信息", "de100-get-statistics"),
     operation("读取匹配调试寄存器", "de100-dump-match-debug-reg", [input("probe", "探测寄存器（可选）", {optional: true})]),
   ]},
@@ -306,7 +328,7 @@ function safeFilename(name) {
   return /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(name) && !["__stdout", "__stderr"].includes(name);
 }
 function prepare(entry) {
-  const files = [], args = [];
+  const files = [], args = [...(entry.argsPrefix || [])];
   if (entry.custom) {
     const command = $("field-command").value.trim();
     let customArgs;
@@ -332,6 +354,8 @@ function prepare(entry) {
     if (!text) throw new Error(`请填写${field.label}`);
     if (field.positive && (!/^[0-9]+$/.test(text) || Number(text) < 1 || Number(text) > 4294967295))
       throw new Error(`${field.label}必须是 1–4294967295 的十进制整数`);
+    if (field.min !== undefined && (!/^[0-9]+$/.test(text) || Number(text) < field.min || Number(text) > field.max))
+      throw new Error(`${field.label}必须是 ${field.min}–${field.max} 的十进制整数`);
     if (field.output && !safeFilename(text)) throw new Error("输出文件名必须是平坦 ASCII 文件名，且不能使用保留名称");
     if (entry.map && entry.map[field.key]) text = entry.map[field.key][text] || text;
     if (field.flag) args.push(field.flag);

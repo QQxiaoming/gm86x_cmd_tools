@@ -190,6 +190,30 @@ the browser's local storage, but the device service does not restore jobs
 after a restart. Use `--port 0` to choose an available local port, or specify
 another port explicitly.
 
+The AE diagnostics tab can read or set the DE100 AE enable state (`1` enabled,
+`0` disabled). This is a shared switch, not a per-channel control. Enabling
+previously disabled AE reinitializes exposure and gain through the firmware.
+Read the enable state again after setting it to verify the change.
+
+The tab can also read or set the DE100 target brightness (decimal
+0–1023). It uses the current AE reference sensor, not an independently
+selected channel. Read it again after setting it to verify the value. The
+corresponding raw `nTargetY` in the DE100 dump is four times this value.
+Commands are serialized: an AE enable or target change submitted during an AE recording
+will not execute until the recording ends, including while it is paused.
+Restart the local browser client after updating its HTML, then reload the page.
+
+The HTTP job service does not currently capture video. On the camera host,
+inspect `v4l2-ctl -d /dev/video2 --all` and
+`v4l2-ctl -d /dev/video2 --list-formats-ext` before capturing. For a single
+frame in the currently configured format, stop other users of that video
+node and run `v4l2-ctl -d /dev/video2 --stream-mmap --stream-count=1
+--stream-to=frame.raw`, then copy `frame.raw` to the client with `scp`.
+The output may be raw pixels rather than a browser-viewable image; interpreting
+it requires the actual pixel format, dimensions, stride and bit depth.
+Capturing or previewing may occupy the video node and interfere with other
+stream users; no image/AE frame synchronization is implied.
+
 The separate online AE recording subtab incrementally reads the growing CSV
 and updates the graphs while recording. The preview retains the latest 1200
 samples; the complete CSV remains on the device service and is downloaded and
