@@ -32,6 +32,10 @@ bool command_option_has_value(std::string_view command, std::string_view option)
     if (command == "de100-dump-registers")
         return option == "-o" || option == "--output" || option == "--module" ||
                option == "--start" || option == "--end";
+    if (command == "de100-record-aec")
+        return option == "-o" || option == "--output" || option == "--count" ||
+               option == "--interval-ms" || option == "--device" || option == "--firmware" ||
+               option == "--sensor";
     if (command == "percipio-debug-run-bin")
         return option == "--args-file" || option == "--result-size" || option == "--out";
     return false;

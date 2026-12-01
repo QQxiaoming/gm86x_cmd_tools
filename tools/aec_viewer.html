@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DE100 AE 离线回放</title>
+<style>
+body { font: 14px system-ui, sans-serif; color: #172a3a; background: #f2f5f8; margin: 0; }
+main { max-width: 1200px; margin: auto; padding: 18px; }
+h1 { margin: 0 0 8px; font-size: 23px; }
+.notice { color: #725500; background: #fff3cc; padding: 10px; }
+.toolbar, .panel { background: white; border-radius: 6px; padding: 12px; margin: 10px 0; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+button, select, input { font: inherit; }
+#position { flex: 1; min-width: 180px; }
+#error { color: #b31b1b; white-space: pre-wrap; }
+#info { white-space: pre-wrap; line-height: 1.6; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 10px; }
+.chart { background: white; border-radius: 6px; padding: 10px; }
+canvas { width: 100%; height: 210px; display: block; }
+.legend { color: #435668; min-height: 20px; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 6px 0; }
+.chart-legend label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.chart-legend input { margin: 0; }
+.swatch { display: inline-block; width: 22px; border-top: 3px solid; }
+.swatch.target { border-top-style: dashed; }
+.swatch.global { border-top-style: dotted; }
+.swatch.attention { border-top-style: dashed; }
+.chart-legend output { color: #172a3a; font-variant-numeric: tabular-nums; }
+.event { display: inline-flex; align-items: center; gap: 4px; }
+.event::before { content: ""; width: 10px; height: 10px; background: var(--color); }
+.legend-hint { color: #596a78; font-size: 12px; }
+@media (max-width: 500px) { .charts { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<h1>DE100 AE 离线回放</h1>
+<div class="notice">只显示主机采样：软件寄存器与 DEBUG 快照不保证同帧，两个通道也不是同时采集。相同序号可能是重复快照；缺失数据不会视为零。patch 身份无法自动校验。</div>
+<div class="toolbar">
+  <label>录制文件 <input id="file" type="file" accept=".csv,text/csv"></label>
+  <label>通道 <select id="channel"></select></label>
+  <button id="play" disabled>播放</button>
+  <input id="position" type="range" min="0" max="0" value="0" disabled aria-label="回放位置">
+  <span id="time">--</span>
+</div>
+<div id="error" role="alert"></div>
+<div id="info" class="panel">请选择由 de100-record-aec 生成的 CSV 文件。</div>
+<div class="charts">
+  <div class="chart"><strong>亮度（原始值）</strong>
+    <div class="legend chart-legend">
+      <label><input type="checkbox" data-luma="current" checked><span class="swatch" style="border-color:#1266c5"></span>当前 <output id="luma-current">--</output></label>
+      <label><input type="checkbox" data-luma="target" checked><span class="swatch target" style="border-color:#c25b00"></span>当前目标 <output id="luma-target">--</output></label>
+      <label><input type="checkbox" data-luma="global" checked><span class="swatch global" style="border-color:#00805a"></span>全局 <output id="luma-global">--</output></label>
+      <label><input type="checkbox" data-luma="attention" checked><span class="swatch attention" style="border-color:#8034a8"></span>关注区域 <output id="luma-attention">--</output></label>
+    </div>
+    <div class="legend-hint">曲线可能重合；可取消勾选以单独查看。数值对应当前选中的采样。</div>
+    <canvas id="luma"></canvas>
+  </div>
+  <div class="chart"><strong>曝光（行）</strong>
+    <div class="legend chart-legend">
+      <label><input type="checkbox" data-exposure="current" checked><span class="swatch" style="border-color:#1266c5"></span>当前曝光 <output id="exposure-current">--</output></label>
+    </div>
+    <div class="legend-hint">当前选中采样的曝光行数（U.4 换算）。</div>
+    <canvas id="exposure"></canvas>
+  </div>
+  <div class="chart"><strong>增益（倍）</strong>
+    <div class="legend chart-legend">
+      <label><input type="checkbox" data-gain="total" checked><span class="swatch" style="border-color:#1266c5"></span>总增益 <output id="gain-total">--</output></label>
+      <label><input type="checkbox" data-gain="sensor" checked><span class="swatch target" style="border-color:#c25b00"></span>Sensor <output id="gain-sensor">--</output></label>
+      <label><input type="checkbox" data-gain="isp" checked><span class="swatch global" style="border-color:#00805a"></span>ISP <output id="gain-isp">--</output></label>
+    </div>
+    <div class="legend-hint">曲线可能重合；可取消勾选以单独查看。数值对应当前选中的采样。</div>
+    <canvas id="gain"></canvas>
+  </div>
+  <div class="chart"><strong>调节比例</strong>
+    <div class="legend chart-legend">
+      <label><input type="checkbox" data-ratio="value" checked><span class="swatch" style="border-color:#1266c5"></span>比例 <output id="ratio-value">--</output></label>
+      <span>模式 <output id="ratio-mode">--</output></span>
+      <span>小面积高光 <output id="ratio-highlight">--</output></span>
+    </div>
+    <div class="legend chart-legend">
+      <span>图顶标记：</span><span class="event" style="--color:#cb2833">跳变</span>
+      <span class="event" style="--color:#e67e22">延迟帧</span>
+      <span class="event" style="--color:#9563bd">小面积高光</span>
+    </div>
+    <div class="legend-hint">比例和模式仅在 DEBUG 有效时显示；无效采样不连线。</div>
+    <canvas id="ratio"></canvas>
+  </div>
+</div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let allRows = [], rows = [], timer = null, playStart = 0, playOffset = 0, incomplete = false;
+const modes = ["普通", "慢速", "低亮快速", "高亮快速", "跳变", "延迟帧"];
+const required = ["format_version","cycle","channel","start_unix_ms","elapsed_ms","duration_ms","interval_ms","requested_cycles","requested_channels",
+  "device","firmware","sensor","current_target_y","current_avg","attention_avg","global_avg",
+  "exposure_u4","total_gain_u5","sensor_gain_u5","isp_gain_u2","stable","small_highlight",
+  "debug_seq","debug_valid","debug_ratio","debug_mode"];
+
+function parseLine(line) {
+  const cells = [];
+  let cell = "", quoted = false, closed = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quoted) {
+      if (c === '"' && line[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') { quoted = false; closed = true; }
+      else cell += c;
+    } else if (c === ",") { cells.push(cell); cell = ""; closed = false; }
+    else if (c === '"' && !cell && !closed) quoted = true;
+    else if (closed || c === '"') throw new Error("CSV 引号格式错误");
+    else cell += c;
+  }
+  if (quoted) throw new Error("CSV 引号未闭合");
+  cells.push(cell);
+  return cells;
+}
+
+function parseCsv(text) {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  if (lines[lines.length - 1] === "") lines.pop();
+  if (lines.length < 2) throw new Error("文件没有采样数据");
+  const header = parseLine(lines[0]);
+  if (new Set(header).size !== header.length || required.some(key => !header.includes(key)))
+    throw new Error("不支持的 CSV 列或重复列");
+  const strings = new Set(["device", "firmware", "sensor"]);
+  return lines.slice(1).map((line, index) => {
+    const cells = parseLine(line);
+    if (cells.length !== header.length) throw new Error(`第 ${index + 2} 行列数错误`);
+    const row = {};
+    header.forEach((key, i) => {
+      if (strings.has(key)) row[key] = cells[i];
+      else {
+        if (!/^\d+$/.test(cells[i]) || !Number.isSafeInteger(Number(cells[i])))
+          throw new Error(`第 ${index + 2} 行 ${key} 不是有效整数`);
+        row[key] = Number(cells[i]);
+      }
+    });
+    if (row.format_version !== 1 || (row.channel !== 1 && row.channel !== 2) ||
+        row.requested_channels > 2 || !row.requested_cycles || row.cycle >= row.requested_cycles ||
+        (row.requested_channels && row.channel !== row.requested_channels) ||
+        !Number.isFinite(new Date(row.start_unix_ms).getTime()))
+      throw new Error(`第 ${index + 2} 行版本或通道不受支持`);
+    return row;
+  });
+}
+
+function signed32(value) { return value > 0x7fffffff ? value - 0x100000000 : value; }
+function ratio(row) { return (row.debug_valid & 2) ? signed32(row.debug_ratio) / 64 : null; }
+function stop() { if (timer !== null) cancelAnimationFrame(timer); timer = null; $("play").textContent = "播放"; }
+function chooseChannel() {
+  stop();
+  rows = allRows.filter(row => row.channel === Number($("channel").value));
+  $("position").max = Math.max(0, rows.length - 1);
+  $("position").value = 0;
+  $("position").disabled = !rows.length;
+  $("play").disabled = rows.length < 2;
+  render();
+}
+
+function chart(id, series, selected) {
+  const canvas = $(id), width = canvas.clientWidth, height = canvas.clientHeight;
+  if (!width || !height) return;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = width * scale; canvas.height = height * scale;
+  const ctx = canvas.getContext("2d"); ctx.scale(scale, scale);
+  const left = 55, right = width - 10, top = 12, bottom = height - 25;
+  if (!series.length && id !== "ratio") { ctx.fillText("请选择要显示的曲线", left, top + 20); return; }
+  const values = rows.flatMap(row => series.map(s => s.value(row)).filter(v => v !== null && Number.isFinite(v)));
+  if (!values.length && id !== "ratio") { ctx.fillText("无有效数据", left, top + 20); return; }
+  const hasValues = values.length > 0;
+  if (!values.length) values.push(0, 1);
+  let min = Infinity, max = -Infinity;
+  for (const value of values) { min = Math.min(min, value); max = Math.max(max, value); }
+  if (min === max) { min -= 1; max += 1; }
+  else { const padding = (max - min) * 0.05; min -= padding; max += padding; }
+  const start = rows[0].elapsed_ms, end = rows[rows.length - 1].elapsed_ms;
+  const x = t => left + (t - start) / Math.max(1, end - start) * (right - left);
+  const y = v => bottom - (v - min) / (max - min) * (bottom - top);
+  ctx.strokeStyle = "#dbe3e9"; ctx.fillStyle = "#435668"; ctx.font = "11px sans-serif";
+  for (let i = 0; i <= 4; i++) {
+    const py = top + (bottom - top) * i / 4;
+    ctx.beginPath(); ctx.moveTo(left, py); ctx.lineTo(right, py); ctx.stroke();
+    if (hasValues) ctx.fillText((max - (max - min) * i / 4).toFixed(2), 0, py + 4);
+  }
+  ctx.strokeRect(left, top, right - left, bottom - top);
+  if (!hasValues) ctx.fillText(series.length ? "无有效比例数据" : "比例曲线已隐藏", left + 10, top + 35);
+  ctx.fillText(`${((end - start) / 1000).toFixed(2)} s`, right - 45, height - 5);
+  for (const s of series) {
+    ctx.strokeStyle = s.color; ctx.lineWidth = 2; ctx.setLineDash(s.dash || []); ctx.beginPath(); let drawing = false;
+    for (const row of rows) {
+      const v = s.value(row);
+      if (v === null || !Number.isFinite(v)) { drawing = false; continue; }
+      if (drawing) ctx.lineTo(x(row.elapsed_ms), y(v)); else ctx.moveTo(x(row.elapsed_ms), y(v));
+      drawing = true;
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const v = s.value(selected);
+    if (v !== null && Number.isFinite(v)) {
+      ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(x(selected.elapsed_ms), y(v), 3, 0, 2 * Math.PI); ctx.fill();
+    }
+  }
+  if (id === "ratio") {
+    for (const row of rows) {
+      if ((row.debug_valid & 2) && (row.debug_mode === 4 || row.debug_mode === 5)) {
+        ctx.fillStyle = row.debug_mode === 4 ? "#cb2833" : "#e67e22";
+        ctx.fillRect(x(row.elapsed_ms) - 2, top + 2, 4, 6);
+      }
+      if (row.small_highlight) {
+        ctx.fillStyle = "#9563bd";
+        ctx.fillRect(x(row.elapsed_ms) - 2, top + 9, 4, 6);
+      }
+    }
+  }
+  ctx.strokeStyle = "#333"; ctx.setLineDash([4, 3]); ctx.beginPath();
+  ctx.moveTo(x(selected.elapsed_ms), top); ctx.lineTo(x(selected.elapsed_ms), bottom); ctx.stroke();
+}
+
+function render() {
+  if (!rows.length) return;
+  const row = rows[Number($("position").value)];
+  const valid = row.debug_valid, r = ratio(row);
+  $("time").textContent = `${(row.elapsed_ms / 1000).toFixed(3)} s / ${rows.length} 条`;
+  $("info").textContent =
+    `设备: ${row.device || "未提供"}　固件: ${row.firmware || "未提供"}　传感器: ${row.sensor || "未提供"}\n` +
+    `采样 ${Number($("position").value) + 1}/${rows.length}　周期 ${row.cycle}/${row.requested_cycles}　间隔 ${row.interval_ms} ms　采集耗时 ${row.duration_ms} ms　` +
+    `主机时间 ${new Date(row.start_unix_ms).toISOString()}\n` +
+    `目标/当前亮度: ${row.current_target_y} / ${row.current_avg}（原始值）　曝光: ${(row.exposure_u4 / 16).toFixed(3)} 行　` +
+    `总/sensor/ISP 增益: ${(row.total_gain_u5 / 32).toFixed(3)} / ${(row.sensor_gain_u5 / 32).toFixed(3)} / ${(row.isp_gain_u2 / 4).toFixed(3)}\n` +
+    `稳定: ${row.stable}　小面积高光: ${row.small_highlight}　DEBUG_SEQ: ${row.debug_seq}　有效位: 0x${valid.toString(16)}　` +
+    `ratio: ${r === null ? "不可用" : r.toFixed(3)}　模式: ${r === null ? "不可用" : (modes[row.debug_mode] || `未知(${row.debug_mode})`)}`;
+  const expected = row.requested_cycles * (row.requested_channels === 0 ? 2 : 1);
+  if (incomplete)
+    $("info").textContent += `\n警告：录制不完整（${allRows.length}/${expected} 条）；可能中断或采集失败。`;
+  const blue = "#1266c5", orange = "#c25b00", green = "#00805a", purple = "#8034a8";
+  const lumaSeries = [
+    {key:"current", color:blue, value:r=>r.current_avg},
+    {key:"target", color:orange, dash:[8,4], value:r=>r.current_target_y},
+    {key:"global", color:green, dash:[2,4], value:r=>r.global_avg},
+    {key:"attention", color:purple, dash:[8,3,2,3], value:r=>r.attention_avg},
+  ];
+  for (const series of lumaSeries) $(`luma-${series.key}`).textContent = series.value(row);
+  chart("luma", lumaSeries.filter(series => document.querySelector(`[data-luma="${series.key}"]`).checked), row);
+  const exposureSeries = [{key:"current", color:blue, value:r=>r.exposure_u4 / 16}];
+  const gainSeries = [
+    {key:"total", color:blue, value:r=>r.total_gain_u5 / 32},
+    {key:"sensor", color:orange, dash:[8,4], value:r=>r.sensor_gain_u5 / 32},
+    {key:"isp", color:green, dash:[2,4], value:r=>r.isp_gain_u2 / 4},
+  ];
+  const ratioSeries = [{key:"value", color:blue, value:ratio}];
+  for (const [id, series] of [["exposure", exposureSeries], ["gain", gainSeries], ["ratio", ratioSeries]]) {
+    for (const item of series) {
+      const value = item.value(row);
+      $(`${id}-${item.key}`).textContent = value === null ? "不可用" : value.toFixed(3);
+    }
+    chart(id, series.filter(item => document.querySelector(`[data-${id}="${item.key}"]`).checked), row);
+  }
+  $("ratio-mode").textContent = r === null ? "不可用" : (modes[row.debug_mode] || `未知(${row.debug_mode})`);
+  $("ratio-highlight").textContent = row.small_highlight ? "是" : "否";
+}
+
+$("file").addEventListener("change", async event => {
+  stop(); allRows = []; rows = []; $("play").disabled = true; $("position").disabled = true;
+  $("channel").replaceChildren(); $("error").textContent = "";
+  $("info").textContent = "请选择由 de100-record-aec 生成的 CSV 文件。";
+  $("time").textContent = "--";
+  for (const key of ["current", "target", "global", "attention"]) $(`luma-${key}`).textContent = "--";
+  for (const id of ["exposure-current", "gain-total", "gain-sensor", "gain-isp",
+                    "ratio-value", "ratio-mode", "ratio-highlight"]) $(id).textContent = "--";
+  for (const id of ["luma", "exposure", "gain", "ratio"]) {
+    const canvas = $(id); canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+  }
+  try {
+    const file = event.target.files[0]; if (!file) return;
+    allRows = parseCsv(await file.text());
+    const first = allRows[0], keys = new Set();
+    for (const row of allRows) {
+      if (row.requested_cycles !== first.requested_cycles || row.requested_channels !== first.requested_channels)
+        throw new Error("录制配置不一致");
+      const key = `${row.cycle}:${row.channel}`;
+      if (keys.has(key)) throw new Error("采样周期和通道重复");
+      keys.add(key);
+    }
+    incomplete = keys.size !== first.requested_cycles * (first.requested_channels === 0 ? 2 : 1);
+    for (const channel of [...new Set(allRows.map(row => row.channel))].sort()) {
+      const option = document.createElement("option"); option.value = channel; option.textContent = channel;
+      $("channel").append(option);
+    }
+    for (const channel of [1, 2]) {
+      const group = allRows.filter(row => row.channel === channel);
+      if (group.some((row, i) => i && row.elapsed_ms < group[i - 1].elapsed_ms))
+        throw new Error("采样时间不是单调递增");
+    }
+    chooseChannel();
+  } catch (error) { allRows = []; rows = []; $("error").textContent = error.message; }
+});
+$("channel").addEventListener("change", chooseChannel);
+$("luma").parentElement.querySelectorAll("[data-luma]").forEach(input => input.addEventListener("change", render));
+document.querySelectorAll("[data-exposure], [data-gain], [data-ratio]").forEach(input => input.addEventListener("change", render));
+$("position").addEventListener("input", () => { stop(); render(); });
+$("play").addEventListener("click", () => {
+  if (timer !== null) { stop(); return; }
+  if (Number($("position").value) === rows.length - 1) $("position").value = 0;
+  playStart = performance.now(); playOffset = rows[Number($("position").value)].elapsed_ms;
+  function tick(now) {
+    const target = playOffset + now - playStart;
+    let index = Number($("position").value);
+    while (index + 1 < rows.length && rows[index + 1].elapsed_ms <= target) index++;
+    $("position").value = index; render();
+    if (index === rows.length - 1) stop(); else timer = requestAnimationFrame(tick);
+  }
+  $("play").textContent = "暂停"; timer = requestAnimationFrame(tick);
+});
+window.addEventListener("resize", render);
+</script>
+</body>
+</html>

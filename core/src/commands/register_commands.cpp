@@ -70,6 +70,33 @@ constexpr std::array<std::string_view, 36> ae_register_names{
     "flicker_50hz_unit", "flicker_60hz_unit",
 };
 
+constexpr std::array<std::string_view, 10> ae_debug_names{
+    "debug_seq", "debug_valid", "debug_min_luma", "debug_max_luma",
+    "debug_start_block", "debug_end_block", "debug_ratio", "debug_mode",
+    "debug_table_index", "debug_step_ratio",
+};
+
+std::array<std::uint32_t, 46> decode_ae_dump(std::span<const std::uint8_t> payload,
+                                             std::uint8_t channel) {
+    std::array<std::uint32_t, 46> values{};
+    if (payload.size() != 2 + values.size() * 4 || payload[0] != 1 || payload[1] != channel)
+        throw std::runtime_error("invalid or unsupported AEC dump response");
+    for (std::size_t i = 0; i < values.size(); ++i)
+        values[i] = read_le_u32(payload.subspan(2 + i * 4));
+    return values;
+}
+
+std::string csv_string(std::string_view value) {
+    std::string result = "\"";
+    for (const char c : value) {
+        if (c == '\r' || c == '\n')
+            throw std::invalid_argument("AEC metadata must not contain line breaks");
+        if (c == '"') result += '"';
+        result += c;
+    }
+    return result + '"';
+}
+
 std::string_view ae_mode_name(std::uint32_t mode) {
     constexpr std::array<std::string_view, 6> names{
         "normal", "slow", "fast-low", "fast-high", "jump", "delay"
@@ -78,10 +105,8 @@ std::string_view ae_mode_name(std::uint32_t mode) {
 }
 
 void print_ae_dump(std::span<const std::uint8_t> payload, std::uint8_t channel) {
-    constexpr std::size_t field_count = 46;
-    if (payload.size() != 2 + field_count * 4 || payload[0] != 1 || payload[1] != channel)
-        throw std::runtime_error("invalid or unsupported AEC dump response");
-    const auto value = [&](std::size_t index) { return read_le_u32(payload.subspan(2 + index * 4)); };
+    const auto values = decode_ae_dump(payload, channel);
+    const auto value = [&](std::size_t index) { return values[index]; };
     std::cout << "[aec channel " << static_cast<unsigned>(channel) << "]\n";
     for (std::size_t i = 0; i < ae_register_names.size(); ++i) {
         std::cout << "  " << std::left << std::setw(24) << ae_register_names[i] << std::right << " : " << value(i);
@@ -315,6 +340,80 @@ bool RegisterCommandGroup::try_run(std::string_view name_view, const std::vector
             const auto response = execute(GMSL_COMMAND_PERCIPIO_DEBUG, {0xc2, channel}, false, false);
             print_ae_dump(response.payload, channel);
         }
+        return true;
+    }
+    if (name == "de100-record-aec") {
+        std::uint8_t first = 1, last = 2;
+        std::uint32_t count = 100, interval_ms = 500;
+        std::optional<std::filesystem::path> output_path;
+        std::string device, firmware, sensor;
+        bool channel_seen = false;
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            const auto &arg = args[i];
+            if (arg == "1" || arg == "2" || arg == "all") {
+                if (channel_seen) throw std::invalid_argument("AEC channel specified more than once");
+                channel_seen = true;
+                first = arg == "2" ? 2 : 1;
+                last = arg == "1" ? 1 : 2;
+            } else if (arg == "--output" || arg == "-o" || arg == "--count" || arg == "--interval-ms" ||
+                       arg == "--device" || arg == "--firmware" || arg == "--sensor") {
+                if (++i == args.size()) throw std::invalid_argument(arg + " requires a value");
+                if (arg == "--output" || arg == "-o") {
+                    if (output_path) throw std::invalid_argument("output specified more than once");
+                    output_path = args[i];
+                } else if (arg == "--count") {
+                    count = parse_u32(args[i]);
+                } else if (arg == "--interval-ms") {
+                    interval_ms = parse_u32(args[i]);
+                } else if (arg == "--device") {
+                    device = args[i];
+                } else if (arg == "--firmware") {
+                    firmware = args[i];
+                } else {
+                    sensor = args[i];
+                }
+            } else {
+                throw std::invalid_argument("unknown de100-record-aec option: " + arg);
+            }
+        }
+        if (!output_path || output_path->empty() || count == 0 || interval_ms == 0)
+            throw std::invalid_argument("de100-record-aec requires an output, positive count and positive interval");
+        const auto metadata = csv_string(device) + ',' + csv_string(firmware) + ',' + csv_string(sensor);
+        if (std::filesystem::exists(*output_path))
+            throw std::runtime_error("output already exists: " + output_path->string());
+        std::ofstream output(*output_path);
+        if (!output) throw std::runtime_error("cannot open output: " + output_path->string());
+        output << "format_version,cycle,channel,start_unix_ms,elapsed_ms,duration_ms,interval_ms,requested_cycles,requested_channels,device,firmware,sensor";
+        for (const auto name : ae_register_names) output << ',' << name;
+        for (const auto name : ae_debug_names) output << ',' << name;
+        output << '\n';
+        output.flush();
+        if (!output) throw std::runtime_error("cannot write AEC recording header");
+        const auto session_start = std::chrono::steady_clock::now();
+        for (std::uint32_t cycle = 0; cycle < count; ++cycle) {
+            const auto cycle_start = std::chrono::steady_clock::now();
+            for (std::uint8_t channel = first; channel <= last; ++channel) {
+                const auto started = std::chrono::steady_clock::now();
+                const auto unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
+                const auto response = execute(GMSL_COMMAND_PERCIPIO_DEBUG, {0xc2, channel}, false, false);
+                const auto values = decode_ae_dump(response.payload, channel);
+                const auto finished = std::chrono::steady_clock::now();
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(started - session_start).count();
+                const auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(finished - started).count();
+                output << "1," << cycle << ',' << static_cast<unsigned>(channel) << ',' << unix_ms
+                       << ',' << elapsed << ',' << duration << ',' << interval_ms << ',' << count << ','
+                       << (first == last ? static_cast<unsigned>(first) : 0U) << ',' << metadata;
+                for (const auto value : values) output << ',' << value;
+                output << '\n';
+                output.flush();
+                if (!output) throw std::runtime_error("cannot write AEC recording");
+            }
+            std::cerr << "AEC < " << cycle + 1U << '/' << count << '\n' << std::flush;
+            if (cycle + 1U < count)
+                std::this_thread::sleep_until(cycle_start + std::chrono::milliseconds(interval_ms));
+        }
+        std::cerr << "AEC recording saved to " << output_path->string() << '\n';
         return true;
     }
     if (name == "de100-read") {

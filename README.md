@@ -43,6 +43,50 @@ Ordinary software-register values are sampled separately and need not belong to
 the same frame as the snapshot. Sequential register reads are not hardware-atomic.
 The operation temporarily holds the DE100 I2C bus lock while reading.
 
+### Recording and offline replay
+
+```sh
+gm86x_cmd_i2c_tools --sn CAMERA_SN de100-record-aec all --output capture.csv \
+  --count 120 --interval-ms 500 --device CAMERA_SN --firmware VERSION --sensor ar0145
+# Open tools/aec_viewer.html locally in a browser and select capture.csv.
+```
+
+`de100-record-aec` also works with the full UVC tool. The channel argument is
+`1`, `2`, or `all` (default). `--count` is the number of cycles (default 100),
+and `--interval-ms` is the minimum time between cycle starts (default 500 ms).
+Both must be positive. Channels are read sequentially; if reading takes longer
+than the interval, the next cycle starts after the preceding one finishes.
+Each completed cycle prints `AEC < completed/total` to stderr after all selected
+channels have been saved.
+Choose an interval based on measured latency and impact on camera operation.
+Linux I2C holds its advisory bus lock for the entire recording.
+
+The output is a versioned CSV containing all 46 raw unsigned 32-bit response
+fields, channel, cycle, host Unix start time, monotonic elapsed time, read
+duration, requested interval and cycle count. `--device`, `--firmware` and
+`--sensor` are optional operator-supplied labels, not verified device identity.
+Existing files are rejected. Each completed sample is flushed; an error stops
+the command with a nonzero exit status and leaves the completed samples in the
+file. The viewer warns when the number of rows does not match the requested
+cycles and channels. An interrupted or incomplete recording is not a
+successful capture.
+
+The offline viewer requires no network or external libraries. It shows curves
+and replays samples using host elapsed time; channel selection is independent.
+The chart legends show selected-sample values and let users toggle individual
+curves, making overlapping series easier to distinguish. Brightness values are
+raw; exposure, gain and ratio values are scaled as described below. Ratio chart
+event markers remain visible when the ratio curve is hidden.
+Ratio is decoded as signed S.6 only when its validity bit is set. Exposure and
+gain are scaled according to their respective fixed-point formats. The raw CSV
+is also suitable for spreadsheet analysis. Read duration is observable, but
+sampling is not frame-synchronous: ordinary software registers and the DEBUG
+snapshot are read separately, individual register reads are not hardware-atomic,
+and two channels are sampled at different times. `nFrameCnt` is not a global
+frame number and `DEBUG_SEQ` cannot establish the number of missed frames.
+Matching MCU and DE100 patch builds are required; the protocol does not verify
+patch identity, so mismatched builds can produce misleading data.
+
 ## Linux I2C locking
 
 The I2C tool acquires an exclusive, nonblocking `flock(LOCK_EX | LOCK_NB)` on

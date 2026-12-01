@@ -391,6 +391,8 @@ Commands:
                          [--include-wo] [--list-only] [--fail-fast] [-o <csv_file>]
     de100-dump-match-debug-reg [probe_reg]
     de100-dump-aec [1|2|all]
+    de100-record-aec [1|2|all] --output <csv_file> [--count <cycles>] [--interval-ms <ms>]
+                     [--device <name>] [--firmware <version>] [--sensor <name>]
     de100-get-statistics [<sof_eof_num_base_addr> <err_num_base_addr>]
     de100-subsnr-read <1|2|left|right> <reg16>
     de100-subsnr-write <1|2|3|left|right|all> <reg16> <value16>
