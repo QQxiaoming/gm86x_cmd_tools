@@ -26,7 +26,7 @@ Global options:
     --list-devices           list candidate devices and their camera serial numbers
     -s, --scan <0|1>         resolve I2C bus/address from /dev/media*)";
 #ifndef GM86X_UPGRADE_ONLY
-    std::cout << "\n    --server <ipv4> <port>  run HTTP server (Linux I2C)";
+    std::cout << "\n    --server <ipv4> <port>   run HTTP server (Linux I2C)";
 #endif
 	gm86x::CommandDispatcher::print_help(name);
 }
