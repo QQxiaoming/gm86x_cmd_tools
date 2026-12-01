@@ -87,9 +87,9 @@ It matches the camera serial returned by `read-sn`, exactly and case-sensitively
 not the USB descriptor serial. For example:
 
 ```sh
-gm86x_upgrade_i2c_tool --sn 207000160583 get-hw-info
-gm86x_upgrade_i2c_tool get-hw-info --sn 207000160583
-gm86x_upgrade_i2c_tool --list-devices
+gm86x_upgrade_i2c_tools --sn 207000160583 get-hw-info
+gm86x_upgrade_i2c_tools get-hw-info --sn 207000160583
+gm86x_upgrade_i2c_tools --list-devices
 ```
 
 For example:
@@ -140,9 +140,9 @@ The build produces the existing full tools and customer upgrade-only tools:
 
 | Platform | Full tool | Upgrade-only tool |
 | --- | --- | --- |
-| Linux I2C | `gm86x_cmd_i2c_tools` | `gm86x_upgrade_i2c_tool` |
-| Linux UVC | `gm86x_cmd_uvc_tools` | `gm86x_upgrade_uvc_tool` |
-| Windows UVC | `gm86x_cmd_uvc_tools.exe` | `gm86x_upgrade_uvc_tool.exe` |
+| Linux I2C | `gm86x_cmd_i2c_tools` | `gm86x_upgrade_i2c_tools` |
+| Linux UVC | `gm86x_cmd_uvc_tools` | `gm86x_upgrade_uvc_tools` |
+| Windows UVC | `gm86x_cmd_uvc_tools.exe` | `gm86x_upgrade_uvc_tools.exe` |
 
 Paths are relative to the build directory; Linux UVC requires libusb as above.
 The upgrade-only tool supports the commands used by the GMSL upgrade control XML:

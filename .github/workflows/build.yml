@@ -40,4 +40,4 @@ jobs:
         with:
           path: |
             build/gm86x_cmd_uvc_tools.exe
-            build/gm86x_upgrade_uvc_tool.exe
+            build/gm86x_upgrade_uvc_tools.exe

@@ -117,7 +117,7 @@ gm86x_enable_warnings(gm89x_upgrade_core)
 function(gm89x_configure_upgrade_tool target transport)
     gm86x_configure_build_info(${target})
     target_link_libraries(${target} PRIVATE gm89x_upgrade_core)
-    set(output_name "gm86x_upgrade_${transport}_tool")
+    set(output_name "gm86x_upgrade_${transport}_tools")
     set_target_properties(${target} PROPERTIES
         OUTPUT_NAME "${output_name}"
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>")
