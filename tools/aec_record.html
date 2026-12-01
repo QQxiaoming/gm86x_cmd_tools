@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DE100 AE 录制与分析</title>
+<style>
+  :root { font: 15px system-ui, sans-serif; color: #17243b; background: #f1f5f9; }
+  * { box-sizing: border-box; } body { max-width: 1250px; margin: auto; padding: 18px; }
+  h1 { margin: 8px 0; font-size: 1.6rem; } h2 { font-size: 1.1rem; margin-top: 0; }
+  section { background: white; border: 1px solid #d8e1eb; border-radius: 8px; padding: 16px; margin: 12px 0; }
+  .layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; }
+  label { display: block; font-weight: 600; margin: 10px 0 4px; }
+  input, select, button { font: inherit; }
+  input, select { width: 100%; padding: 8px; border: 1px solid #aebccd; border-radius: 5px; }
+  button { padding: 8px 14px; border: 1px solid #1762b3; border-radius: 5px; background: #1762b3; color: white; cursor: pointer; margin: 10px 6px 0 0; }
+  button.secondary { background: white; color: #1762b3; } button:disabled { opacity: .5; cursor: not-allowed; }
+  a { color: #175cd3; } p { line-height: 1.5; } .muted { color: #53647b; }
+  .notice { color: #725500; background: #fff3cc; padding: 10px; }
+  .error { color: #b42318; white-space: pre-wrap; }
+  progress { width: 100%; height: 18px; }
+  pre { background: #17243b; color: #eaf1fa; padding: 10px; max-height: 135px; overflow: auto; white-space: pre-wrap; }
+  iframe { display: block; width: 100%; min-height: 1400px; border: 0; background: #f2f5f8; }
+</style>
+</head>
+<body>
+<a id="back" href="/">← 返回设备调试</a>
+<h1>DE100 AE 录制与分析</h1>
+<p>设备服务：<strong id="device">连接中…</strong></p>
+<p class="notice">录制只提交一次。命令按所选次数采样；关闭页面不会取消任务。软件寄存器与 DEBUG 快照不保证同帧。</p>
+<p id="error" class="error" role="alert"></p>
+<div class="layout">
+<section>
+  <h2>录制设置</h2>
+  <div class="fields">
+    <div><label for="channel">通道</label><select id="channel"><option value="1">通道 1</option><option value="2">通道 2</option><option value="all">两个通道</option></select></div>
+    <div><label for="count">采集次数</label><input id="count" type="number" min="1" max="4294967295" step="1" value="120"></div>
+    <div><label for="interval">间隔（毫秒）</label><input id="interval" type="number" min="1" max="4294967295" step="1" value="500"></div>
+    <div><label for="filename">CSV 文件名</label><input id="filename" type="text" value="capture.csv"></div>
+  </div>
+  <details><summary>可选标签</summary>
+    <div class="fields">
+      <div><label for="deviceLabel">设备标签</label><input id="deviceLabel" type="text"></div>
+      <div><label for="firmware">固件标签</label><input id="firmware" type="text"></div>
+      <div><label for="sensor">传感器标签</label><input id="sensor" type="text"></div>
+    </div>
+    <p class="muted">仅记录在 CSV 中，不验证设备信息。</p>
+  </details>
+  <p id="estimate" class="muted"></p>
+  <button id="start" disabled>开始录制</button>
+</section>
+<section>
+  <h2>任务进度</h2>
+  <p>状态：<strong id="state">—</strong>　<span id="job"></span></p>
+  <progress id="progress" max="1" value="0"></progress>
+  <p id="progressText">尚未开始</p>
+  <p id="result" class="muted">录制成功后将自动请求下载 CSV，并在下方分析。</p>
+  <button id="retry" class="secondary" hidden>重新获取并分析</button>
+  <button id="download" class="secondary" hidden>再次下载 CSV</button>
+  <button id="abandon" class="secondary" hidden>放弃追踪此任务</button>
+  <pre id="log">—</pre>
+</section>
+</div>
+<section>
+  <h2>数据分析</h2>
+  <p class="muted">录制成功后自动加载；也可以在分析器中手动选择已有 CSV。</p>
+  <iframe id="viewer" title="AE 数据分析"></iframe>
+</section>
+<script>
+"use strict";
+const token = "__CLIENT_TOKEN__";
+const $ = id => document.getElementById(id);
+let key, current = null, timer = null, inFlight = false, viewerReady = false, csvText = null, resultBlob = null, lastState = null;
+const headers = {"X-Client-Token": token};
+async function request(path, options = {}) {
+  const response = await fetch("/api" + path, {...options, headers: {...headers, ...options.headers}});
+  if (!response.ok) {
+    let text = await response.text();
+    try { text = JSON.parse(text).error || text; } catch (_) {}
+    throw new Error(`HTTP ${response.status}: ${text}`);
+  }
+  return response;
+}
+async function json(path, method = "GET", data) {
+  const options = {method};
+  if (data !== undefined) {
+    options.headers = {"Content-Type": "application/json"};
+    options.body = JSON.stringify(data);
+  }
+  return (await request(path, options)).json();
+}
+function save() { sessionStorage.setItem(key, JSON.stringify(current)); }
+function rememberJob(device, id) {
+  const jobsKey = "gm86x-jobs:" + device;
+  const ids = JSON.parse(localStorage.getItem(jobsKey) || "[]");
+  const labels = JSON.parse(localStorage.getItem(jobsKey + ":labels") || "{}");
+  if (!Array.isArray(ids) || !labels || typeof labels !== "object" || Array.isArray(labels))
+    throw new Error("无法保存任务列表，请检查浏览器存储。");
+  if (!ids.includes(id)) ids.push(id);
+  labels[id] = "录制 AE 数据";
+  localStorage.setItem(jobsKey, JSON.stringify(ids));
+  localStorage.setItem(jobsKey + ":labels", JSON.stringify(labels));
+}
+function setBusy(value) { inFlight = value; $("start").disabled = value || !key; }
+function showError(error) { $("error").textContent = error.message || String(error); }
+function positive(id, label) {
+  const value = $(id).value;
+  if (!/^[0-9]+$/.test(value) || Number(value) < 1 || Number(value) > 4294967295)
+    throw new Error(`${label}必须是 1–4294967295 的十进制整数`);
+  return value;
+}
+function estimate() {
+  try {
+    const count = Number(positive("count", "采集次数")), interval = Number(positive("interval", "间隔"));
+    $("estimate").textContent = `预计至少 ${((count - 1) * interval / 1000).toFixed(1)} 秒；实际时间受读取耗时影响。`;
+  } catch (_) { $("estimate").textContent = "请输入有效的采集次数和间隔。"; }
+}
+function sendToViewer() {
+  if (viewerReady && csvText !== null)
+    $("viewer").contentWindow.postMessage({type: "aec-csv", id: current.id, text: csvText}, location.origin);
+}
+function download(blob, name) {
+  const url = URL.createObjectURL(blob), link = document.createElement("a");
+  link.href = url; link.download = name; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function fetchResult(autoDownload) {
+  $("retry").hidden = true;
+  try {
+    const blob = await (await request(`/jobs/${current.id}/files/${current.filename}`)).blob();
+    const text = await blob.text();
+    resultBlob = blob; csvText = text;
+    $("download").hidden = false;
+    if (autoDownload && !current.downloaded) {
+      download(blob, current.filename);
+      current.downloaded = true; save();
+    }
+    $("result").textContent = autoDownload
+      ? "已请求下载 CSV（若浏览器阻止，请点击再次下载）；正在分析。"
+      : "CSV 已获取，正在分析。";
+    sendToViewer();
+  } catch (error) {
+    $("result").textContent = "无法获取 CSV；任务文件仍保留在设备服务中。";
+    $("retry").hidden = false;
+    showError(error);
+  }
+}
+async function refresh() {
+  if (!current) return;
+  try {
+    const status = await json("/jobs/" + current.id);
+    lastState = status.state;
+    $("retry").hidden = true; $("abandon").hidden = true;
+    const states = {pending: "待执行", queued: "排队中", running: "采集中", succeeded: "录制成功", failed: "录制失败"};
+    $("state").textContent = states[status.state] || status.state;
+    $("job").textContent = `任务 ${current.id.slice(0, 8)}`;
+    $("log").textContent = status.stderr_tail || status.stdout_tail || "—";
+    const matches = [...(status.stderr_tail || "").matchAll(/AEC < (\d+)\/(\d+)/g)];
+    if (matches.length) {
+      const last = matches[matches.length - 1];
+      $("progress").max = Number(last[2]); $("progress").value = Number(last[1]);
+      $("progressText").textContent = `${last[1]} / ${last[2]} 个周期`;
+    }
+    if (status.state === "succeeded") {
+      $("progress").max = current.count; $("progress").value = current.count;
+      $("progressText").textContent = `${current.count} / ${current.count} 个周期`;
+      await fetchResult(!current.downloaded);
+      setBusy(false);
+      return;
+    }
+    if (status.state === "failed") {
+      setBusy(false);
+      $("result").textContent = "录制失败，不会自动下载或当作完整数据分析。";
+      showError(new Error(status.error || status.stderr_tail || "录制失败"));
+      const files = await json(`/jobs/${current.id}/files`);
+      if (files.files.some(file => file.name === current.filename)) {
+        $("retry").textContent = "获取不完整文件并分析";
+        $("retry").hidden = false;
+      }
+      return;
+    }
+    if (status.state === "pending") {
+      $("result").textContent = "任务尚未开始；不会自动重新提交，请检查服务状态。";
+      $("retry").textContent = "检查状态"; $("retry").hidden = false; $("abandon").hidden = false;
+      setBusy(true);
+      return;
+    }
+    setBusy(true);
+    timer = setTimeout(refresh, 1000);
+  } catch (error) {
+    setBusy(true);
+    $("result").textContent = "无法查询任务状态；命令可能仍在执行。请点击检查状态，不要重复提交。";
+    $("retry").textContent = "检查状态";
+    $("retry").hidden = false; $("abandon").hidden = false;
+    showError(error);
+  }
+}
+$("start").onclick = async () => {
+  if (inFlight) return;
+  $("error").textContent = "";
+  try {
+    const count = positive("count", "采集次数"), interval = positive("interval", "间隔");
+    const filename = $("filename").value.trim();
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(filename) || ["__stdout", "__stderr"].includes(filename))
+      throw new Error("CSV 文件名必须是平坦 ASCII 文件名，且不能使用保留名称");
+    const args = [$("channel").value, "--output", filename, "--count", count, "--interval-ms", interval];
+    for (const [id, flag] of [["deviceLabel", "--device"], ["firmware", "--firmware"], ["sensor", "--sensor"]]) {
+      const value = $(id).value.trim();
+      if (value) args.push(flag, value);
+    }
+    setBusy(true); clearTimeout(timer);
+    const job = await json("/jobs", "POST", {});
+    current = {id: job.id, filename, count: Number(count), downloaded: false};
+    save();
+    rememberJob($("device").textContent, job.id);
+    resultBlob = null; csvText = null; $("download").hidden = true; $("retry").hidden = true; $("abandon").hidden = true;
+    $("retry").textContent = "重新获取并分析"; $("progress").value = 0;
+    $("progressText").textContent = "等待设备执行"; $("state").textContent = "提交中";
+    $("job").textContent = `任务 ${job.id.slice(0, 8)}`; $("log").textContent = "—";
+    $("viewer").contentWindow.postMessage({type: "aec-clear"}, location.origin);
+    try {
+      await json(`/jobs/${job.id}/run`, "POST", {command: "de100-record-aec", args});
+    } catch (error) {
+      showError(new Error(`提交结果未确认：${error.message}。不会自动重新提交。`));
+    }
+    await refresh();
+  } catch (error) { setBusy(false); showError(error); }
+};
+$("retry").onclick = async () => {
+  $("error").textContent = "";
+  $("retry").disabled = true;
+  if ($("retry").textContent === "检查状态") { $("retry").hidden = true; setBusy(true); await refresh(); }
+  else await fetchResult(lastState === "succeeded" && !current.downloaded);
+  $("retry").disabled = false;
+};
+$("download").onclick = () => { if (resultBlob && current) download(resultBlob, current.filename); };
+$("abandon").onclick = () => {
+  if (!confirm("放弃追踪不会取消设备上的任务。若任务仍在运行，再次录制会新建另一个任务。确认放弃？")) return;
+  clearTimeout(timer); current = null; sessionStorage.removeItem(key);
+  $("abandon").hidden = true; $("retry").hidden = true; $("state").textContent = "未追踪";
+  $("result").textContent = "原任务不会被取消，可在设备调试主页查看或删除。";
+  setBusy(false);
+};
+$("count").oninput = estimate; $("interval").oninput = estimate;
+window.addEventListener("message", event => {
+  if (event.origin === location.origin && event.source === window.parent &&
+      event.data && event.data.type === "aec-recorder-visible") {
+    $("viewer").contentWindow.postMessage({type: "aec-render"}, location.origin);
+    return;
+  }
+  if (event.origin !== location.origin || event.source !== $("viewer").contentWindow || !event.data) return;
+  if (event.data.type === "aec-viewer-ready") { viewerReady = true; sendToViewer(); }
+  if (event.data.type === "aec-viewer-result" && current && event.data.id === current.id) {
+    if (event.data.error) {
+      $("result").textContent = "CSV 已获取，但分析失败。";
+      showError(new Error(event.data.error));
+    } else $("result").textContent = "CSV 已获取，分析完成。浏览器若未保存文件，可点击再次下载。";
+  }
+});
+$("viewer").src = "/aec-viewer";
+estimate();
+if (window.parent !== window && location.origin !== "null") {
+  $("back").hidden = true;
+  const reportHeight = () => window.parent.postMessage(
+    {type: "aec-recorder-height", height: document.documentElement.scrollHeight}, location.origin);
+  new ResizeObserver(reportHeight).observe(document.body);
+  window.addEventListener("load", reportHeight);
+}
+(async () => {
+  try {
+    const config = await json("/config");
+    $("device").textContent = config.device;
+    key = "gm86x-ae-record:" + config.device;
+    const saved = JSON.parse(sessionStorage.getItem(key) || "null");
+    if (saved && /^[0-9a-f]{32}$/.test(saved.id) &&
+        /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(saved.filename) &&
+        Number.isInteger(saved.count) && saved.count > 0) {
+      current = saved; setBusy(true); await refresh();
+    } else setBusy(false);
+  } catch (error) { showError(error); }
+})();
+</script>
+</body>
+</html>

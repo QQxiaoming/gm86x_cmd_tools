@@ -170,9 +170,14 @@ the device, AE, register, camera configuration, or firmware tabs and fill in
 its fields. Each execution creates a job automatically; update forms upload
 the selected file before starting. The advanced tab accepts other commands,
 JSON argument arrays, and optional uploads. Writes and updates require
-confirmation. Status and output refresh automatically, and job files can be
-downloaded or deleted. The AE tab links to the offline curve viewer: download
-the resulting CSV first, then open it in the viewer. Job IDs are retained in
+confirmation. The command is submitted once; status and output refresh while
+the job is queued or running and stop refreshing when it finishes. Job files can be
+downloaded or deleted. The recording subtab under AE diagnostics shows
+progress, automatically requests a CSV download on success, and loads the
+result into the curve viewer with per-channel summary statistics. If the
+browser blocks the download, use the download button. Failed captures are not
+automatically treated as complete; partial files can be retrieved explicitly.
+The viewer also accepts previously saved CSV files. Job IDs are retained in
 the browser's local storage, but the device service does not restore jobs
 after a restart. Use `--port 0` to choose an available local port, or specify
 another port explicitly.

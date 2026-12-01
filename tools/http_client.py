@@ -27,6 +27,8 @@ class ClientServer(http.server.ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(32)
         self.page = (Path(__file__).with_name("http_client.html").read_text(encoding="utf-8")
                      .replace("__CLIENT_TOKEN__", self.token).encode("utf-8"))
+        self.recorder = (Path(__file__).with_name("aec_record.html").read_text(encoding="utf-8")
+                         .replace("__CLIENT_TOKEN__", self.token).encode("utf-8"))
         self.viewer = Path(__file__).with_name("aec_viewer.html").read_bytes()
 
 
@@ -56,6 +58,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.command == "GET" and self.path == "/aec-viewer":
             self.response(200, self.server.viewer, "text/html; charset=utf-8")
+            return
+        if self.command == "GET" and self.path == "/aec-record":
+            self.response(200, self.server.recorder, "text/html; charset=utf-8")
             return
         if not secrets.compare_digest(self.headers.get("X-Client-Token", ""), self.server.token):
             self.error_json(403, "invalid client token")

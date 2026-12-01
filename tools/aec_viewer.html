@@ -14,7 +14,7 @@ h1 { margin: 0 0 8px; font-size: 23px; }
 button, select, input { font: inherit; }
 #position { flex: 1; min-width: 180px; }
 #error { color: #b31b1b; white-space: pre-wrap; }
-#info { white-space: pre-wrap; line-height: 1.6; }
+#info, #summary { white-space: pre-wrap; line-height: 1.6; }
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 10px; }
 .chart { background: white; border-radius: 6px; padding: 10px; }
 canvas { width: 100%; height: 210px; display: block; }
@@ -45,6 +45,7 @@ canvas { width: 100%; height: 210px; display: block; }
   <span id="time">--</span>
 </div>
 <div id="error" role="alert"></div>
+<div id="summary" class="panel">加载采样后显示当前通道的统计摘要。</div>
 <div id="info" class="panel">请选择由 de100-record-aec 生成的 CSV 文件。</div>
 <div class="charts">
   <div class="chart"><strong>亮度（原始值）</strong>
@@ -157,7 +158,31 @@ function chooseChannel() {
   $("position").value = 0;
   $("position").disabled = !rows.length;
   $("play").disabled = rows.length < 2;
+  summarize();
   render();
+}
+
+function summarize() {
+  if (!rows.length) return;
+  function stats(get) {
+    let min = Infinity, max = -Infinity, sum = 0;
+    for (const row of rows) {
+      const value = get(row);
+      min = Math.min(min, value); max = Math.max(max, value); sum += value;
+    }
+    return `${min.toFixed(2)} / ${(sum / rows.length).toFixed(2)} / ${max.toFixed(2)}`;
+  }
+  const stable = rows.filter(row => row.stable !== 0).length;
+  const valid = rows.filter(row => (row.debug_valid & 2) !== 0).length;
+  $("summary").textContent =
+    `通道 ${$("channel").value}　${rows.length} 条采样　跨度 ${((rows[rows.length - 1].elapsed_ms - rows[0].elapsed_ms) / 1000).toFixed(2)} s\n` +
+    `亮度（原始值，最小 / 平均 / 最大）：${stats(row => row.current_avg)}\n` +
+    `目标亮度（原始值，最小 / 平均 / 最大）：${stats(row => row.current_target_y)}\n` +
+    `亮度与目标绝对差（原始值，最小 / 平均 / 最大）：${stats(row => Math.abs(row.current_avg - row.current_target_y))}\n` +
+    `曝光行数（最小 / 平均 / 最大）：${stats(row => row.exposure_u4 / 16)}\n` +
+    `总增益倍数（最小 / 平均 / 最大）：${stats(row => row.total_gain_u5 / 32)}\n` +
+    `稳定标志为非零：${stable}/${rows.length}；比例 DEBUG 有效：${valid}/${rows.length}` +
+    (incomplete ? "\n警告：录制不完整，统计仅基于已采集数据。" : "");
 }
 
 function chart(id, series, selected) {
@@ -262,9 +287,10 @@ function render() {
   $("ratio-highlight").textContent = row.small_highlight ? "是" : "否";
 }
 
-$("file").addEventListener("change", async event => {
+function loadCsv(text) {
   stop(); allRows = []; rows = []; $("play").disabled = true; $("position").disabled = true;
   $("channel").replaceChildren(); $("error").textContent = "";
+  $("summary").textContent = "加载采样后显示当前通道的统计摘要。";
   $("info").textContent = "请选择由 de100-record-aec 生成的 CSV 文件。";
   $("time").textContent = "--";
   for (const key of ["current", "target", "global", "attention"]) $(`luma-${key}`).textContent = "--";
@@ -274,8 +300,8 @@ $("file").addEventListener("change", async event => {
     const canvas = $(id); canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
   }
   try {
-    const file = event.target.files[0]; if (!file) return;
-    allRows = parseCsv(await file.text());
+    if (text === null) return;
+    allRows = parseCsv(text);
     const first = allRows[0], keys = new Set();
     for (const row of allRows) {
       if (row.requested_cycles !== first.requested_cycles || row.requested_channels !== first.requested_channels)
@@ -296,7 +322,23 @@ $("file").addEventListener("change", async event => {
     }
     chooseChannel();
   } catch (error) { allRows = []; rows = []; $("error").textContent = error.message; }
+}
+$("file").addEventListener("change", async event => {
+  try {
+    const file = event.target.files[0];
+    loadCsv(file ? await file.text() : null);
+  } catch (error) { loadCsv(null); $("error").textContent = error.message; }
 });
+window.addEventListener("message", event => {
+  if (event.source !== window.parent || event.source === window || event.origin !== location.origin || !event.data) return;
+  if (event.data.type === "aec-clear") { loadCsv(null); return; }
+  if (event.data.type === "aec-render") { render(); return; }
+  if (event.data.type !== "aec-csv" || typeof event.data.text !== "string") return;
+  loadCsv(event.data.text);
+  event.source.postMessage({type: "aec-viewer-result", id: event.data.id, error: $("error").textContent}, event.origin);
+});
+if (window.parent !== window && location.origin !== "null")
+  window.parent.postMessage({type: "aec-viewer-ready"}, location.origin);
 $("channel").addEventListener("change", chooseChannel);
 $("luma").parentElement.querySelectorAll("[data-luma]").forEach(input => input.addEventListener("change", render));
 document.querySelectorAll("[data-exposure], [data-gain], [data-ratio]").forEach(input => input.addEventListener("change", render));

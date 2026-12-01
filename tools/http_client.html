@@ -29,18 +29,23 @@
   pre { background: #17243b; color: #eaf1fa; padding: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 5px; }
   ul { padding-left: 20px; } li { margin: 6px 0; overflow-wrap: anywhere; } a { color: #175cd3; cursor: pointer; }
   details { margin-top: 14px; } summary { cursor: pointer; font-weight: 600; }
+  [hidden] { display: none !important; }
+  #recorder { display: block; width: 100%; min-height: 1700px; border: 0; }
   @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } body { padding: 12px; } }
 </style>
 </head>
 <body>
 <h1>GM86x 设备调试</h1>
 <p>设备服务：<strong id="device">连接中…</strong></p>
-<p class="warning">设备服务无认证、无加密。写入、复位和升级会影响设备，请仅在可信网络操作。</p>
 <p id="message" class="error" role="alert"></p>
-<div class="layout">
+<nav id="tabs" aria-label="操作分类"></nav>
+<nav id="aeSubtabs" aria-label="AE 调试功能" hidden>
+  <button id="aeDiagnostics" type="button">基础调试</button>
+  <button id="aeRecording" type="button">本地录制与分析</button>
+</nav>
+<div id="mainLayout" class="layout">
 <section>
   <h2>选择操作</h2>
-  <nav id="tabs" aria-label="操作分类"></nav>
   <div id="panel">
     <label for="operation">操作</label>
     <select id="operation"></select>
@@ -49,7 +54,6 @@
     <p id="risk" class="error"></p>
     <div class="actions"><button id="run" class="primary" disabled>执行操作</button></div>
     <p class="muted">每次执行自动创建独立任务。寄存器等数值可使用十进制或 0x 十六进制；采集次数和间隔使用十进制。全局连接参数由设备服务启动时决定。</p>
-    <p id="viewerLink" hidden>采集完成后，在右侧下载 CSV，然后打开 <a href="/aec-viewer" target="_blank" rel="noopener">AE 曲线回放</a>并选择文件。</p>
   </div>
 </section>
 <section>
@@ -59,13 +63,16 @@
   <p>状态：<strong id="state" class="badge">—</strong></p>
   <p id="jobError" class="error"></p>
   <div class="actions"><button id="refresh">刷新</button><button id="remove" class="danger">删除任务及其文件</button></div>
-  <p class="muted">自动刷新。关闭网页不会取消任务；任务 ID 存于本浏览器，设备服务重启后不能恢复。</p>
+  <p class="muted">命令只提交一次；排队或执行时自动查询状态，结束后停止查询。关闭网页不会取消任务；任务 ID 存于本浏览器，设备服务重启后不能恢复。</p>
   <h3>任务文件</h3><ul id="files"><li class="muted">暂无文件</li></ul>
   <h3>执行输出</h3><pre id="stdout">—</pre>
   <h3>进度 / 错误输出</h3><pre id="stderr">—</pre>
   <p class="muted">页面显示输出末尾 8192 字节；完整输出可下载 __stdout 和 __stderr。</p>
 </section>
 </div>
+<section id="recordPanel" hidden>
+  <iframe id="recorder" title="AE 录制与分析"></iframe>
+</section>
 <script>
 const token = "__CLIENT_TOKEN__";
 const $ = id => document.getElementById(id);
@@ -91,14 +98,6 @@ const catalog = [
   ]},
   {label: "AE 调试", operations: [
     operation("读取 AE 状态", "de100-dump-aec", [channel()], {description: "只读采样当前曝光、增益、亮度和调试状态。默认读取通道 1。"}),
-    operation("录制 AE 数据", "de100-record-aec", [
-      channel(), output("capture.csv"),
-      input("count", "采集次数", {defaultValue: "120", positive: true, flag: "--count"}),
-      input("interval", "间隔（毫秒）", {defaultValue: "500", positive: true, flag: "--interval-ms"}),
-      input("device", "设备标签（可选）", {optional: true, flag: "--device"}),
-      input("firmware", "固件标签（可选）", {optional: true, flag: "--firmware"}),
-      input("sensor", "传感器标签（可选）", {optional: true, flag: "--sensor"}),
-    ], {description: "按周期录制 CSV，右侧实时显示采集进度。标签仅供记录，不验证设备信息。", viewer: true}),
     operation("读取 DE100 统计信息", "de100-get-statistics"),
     operation("读取匹配调试寄存器", "de100-dump-match-debug-reg", [input("probe", "探测寄存器（可选）", {optional: true})]),
   ]},
@@ -147,7 +146,7 @@ const catalog = [
     operation("自定义命令", "", [], {custom: true, danger: "自定义命令可能修改设备或服务端文件，请核对命令及参数。"}),
   ]},
 ];
-let storageKey, ready = false, busy = false, currentTab = 1, ids = [], labels = {};
+let storageKey, ready = false, busy = false, currentTab = 1, aeTab = "diagnostics", ids = [], labels = {}, pollingId = null;
 const missingJobs = new Set();
 
 async function request(path, options = {}) {
@@ -188,8 +187,9 @@ function resetDetails() {
 }
 async function refresh() {
   const id = $("job").value;
-  if (!id) { resetDetails(); return; }
+  if (!id) { pollingId = null; resetDetails(); return; }
   if (missingJobs.has(id)) {
+    pollingId = null;
     resetDetails(); $("state").textContent = "已失效";
     $("jobError").textContent = "任务不存在，服务可能已重启；可删除此记录。";
     return;
@@ -205,6 +205,7 @@ async function refresh() {
     return;
   }
   if ($("job").value !== id) return;
+  pollingId = status.state === "queued" || status.state === "running" ? id : null;
   const states = {pending: "待执行", queued: "排队中", running: "执行中", succeeded: "成功", failed: "失败"};
   $("state").textContent = states[status.state] || status.state;
   $("jobError").textContent = status.error || "";
@@ -244,6 +245,19 @@ function renderTabs() {
   });
 }
 function renderOperations() {
+  const isAe = catalog[currentTab].label === "AE 调试";
+  $("aeSubtabs").hidden = !isAe;
+  $("aeDiagnostics").setAttribute("aria-selected", String(aeTab === "diagnostics"));
+  $("aeRecording").setAttribute("aria-selected", String(aeTab === "recording"));
+  if (isAe && aeTab === "recording") {
+    $("mainLayout").hidden = true;
+    $("recordPanel").hidden = false;
+    if (!$("recorder").getAttribute("src")) $("recorder").src = "/aec-record";
+    else $("recorder").contentWindow.postMessage({type: "aec-recorder-visible"}, location.origin);
+    return;
+  }
+  $("mainLayout").hidden = false;
+  $("recordPanel").hidden = true;
   $("operation").replaceChildren();
   catalog[currentTab].operations.forEach((entry, index) => $("operation").add(new Option(entry.label, String(index))));
   renderFields();
@@ -253,7 +267,6 @@ function renderFields() {
   const entry = activeOperation();
   $("description").textContent = entry.description || "";
   $("risk").textContent = entry.danger || "";
-  $("viewerLink").hidden = !entry.viewer;
   $("fields").replaceChildren();
   const fields = entry.custom ? [
     input("command", "命令名"),
@@ -312,19 +325,20 @@ function prepare(entry) {
       throw new Error(`${field.label}必须是 1–4294967295 的十进制整数`);
     if (field.output && !safeFilename(text)) throw new Error("输出文件名必须是平坦 ASCII 文件名，且不能使用保留名称");
     if (entry.map && entry.map[field.key]) text = entry.map[field.key][text] || text;
-    if (field.output && entry.command === "de100-record-aec") args.push("--output");
     if (field.flag) args.push(field.flag);
     args.push(text);
   }
   return {command: entry.command, args, files};
 }
 $("operation").onchange = renderFields;
+$("aeDiagnostics").onclick = () => { aeTab = "diagnostics"; renderOperations(); };
+$("aeRecording").onclick = () => { aeTab = "recording"; renderOperations(); };
 $("run").onclick = () => action(async () => {
   const entry = activeOperation(), prepared = prepare(entry);
   for (const item of prepared.files) if (item.file.size > 16 * 1024 * 1024) throw new Error(`文件超过 16 MiB：${item.file.name}`);
   if (entry.danger && !confirm(`${entry.danger}\n\n命令：${prepared.command}\n参数：${JSON.stringify(prepared.args)}\n\n确认执行？`)) return;
   const job = await json("/jobs", "POST", {});
-  ids.push(job.id); labels[job.id] = entry.label; renderJobs(job.id); resetDetails();
+  ids.push(job.id); labels[job.id] = entry.label; renderJobs(job.id); resetDetails(); pollingId = job.id;
   try {
     for (const item of prepared.files)
       await request(`/jobs/${job.id}/files/${item.name}`, {method: "PUT", headers: {"Content-Type": "application/octet-stream"}, body: item.file});
@@ -334,16 +348,39 @@ $("run").onclick = () => action(async () => {
   }
   await refresh();
 });
-$("job").onchange = () => action(refresh);
+$("job").onchange = () => { pollingId = $("job").value || null; action(refresh); };
 $("refresh").onclick = () => action(refresh);
 $("remove").onclick = () => action(async () => {
   const id = selected();
   if (!confirm("删除此任务及其全部文件？")) return;
   try { await json("/jobs/" + id, "DELETE"); }
   catch (error) { if (error.status !== 404) throw error; }
-  ids = ids.filter(value => value !== id); delete labels[id]; missingJobs.delete(id); renderJobs(""); resetDetails();
+  ids = ids.filter(value => value !== id); delete labels[id]; missingJobs.delete(id); pollingId = null; renderJobs(""); resetDetails();
 });
 renderTabs(); renderOperations();
+window.addEventListener("message", event => {
+  if (event.origin === location.origin && event.source === $("recorder").contentWindow &&
+      event.data && event.data.type === "aec-recorder-height" &&
+      Number.isFinite(event.data.height) && event.data.height >= 300)
+    $("recorder").style.height = `${Math.ceil(event.data.height)}px`;
+});
+window.addEventListener("storage", event => {
+  if (!storageKey || (event.key !== storageKey && event.key !== storageKey + ":labels")) return;
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) || "[]");
+    const savedLabels = JSON.parse(localStorage.getItem(storageKey + ":labels") || "{}");
+    if (!Array.isArray(saved) || !savedLabels || typeof savedLabels !== "object" || Array.isArray(savedLabels))
+      throw new Error("任务列表格式错误");
+    ids = saved.filter(id => typeof id === "string" && /^[0-9a-f]{32}$/.test(id));
+    labels = savedLabels;
+    const previous = $("job").value;
+    renderJobs(previous || ids[ids.length - 1]);
+    if ($("job").value !== previous) {
+      pollingId = $("job").value || null;
+      action(refresh, false);
+    }
+  } catch (error) { showError(error); }
+});
 (async () => {
   try {
     const config = await json("/config", "GET");
@@ -355,7 +392,7 @@ renderTabs(); renderOperations();
     labels = savedLabels && typeof savedLabels === "object" && !Array.isArray(savedLabels) ? savedLabels : {};
     renderJobs(ids[ids.length - 1]);
     ready = true; $("run").disabled = false;
-    setInterval(() => { if (!busy && $("job").value) action(refresh, false); }, 1000);
+    setInterval(() => { if (!busy && pollingId && pollingId === $("job").value) action(refresh, false); }, 1000);
     await refresh();
   } catch (error) { showError(error); }
 })();
