@@ -511,12 +511,12 @@ bool BasicCommandGroup::try_run(std::string_view name_view, const std::vector<st
             throw std::runtime_error("Firmware version read failed");
         std::string firmwareVersion = ascii(response.payload);
         print_section("get-hw-info");
-        print_field("SN", 15) << sn << '\n';
-        print_field("ModelName", 15) << modelName << '\n';
-        print_field("HardWareModel", 15) << hardWareModel << '\n';
-        print_field("HardWareVersion", 15) << hardwareVersion << '\n';
-        print_field("FirmwareVersion", 15) << firmwareVersion << '\n';
-        print_field("ErrCode", 15) << "0x" << std::hex << errcode << std::dec << '\n';
+        print_field("SN", 18) << sn << '\n';
+        print_field("ModelName", 18) << modelName << '\n';
+        print_field("HardWareModel", 18) << hardWareModel << '\n';
+        print_field("HardWareVersion", 18) << hardwareVersion << '\n';
+        print_field("FirmwareVersion", 18) << firmwareVersion << '\n';
+        print_field("ErrCode", 18) << "0x" << std::hex << errcode << std::dec << '\n';
         const auto isp_response = context_.client.command(context_.sequence, GMSL_COMMAND_ISP_GET_VERSION);
         if (isp_response.status == APP_ERROR_PROTOCOL_BAD_COMMAND ||
             isp_response.status == APP_ERROR_ISP_NOT_READY ||
