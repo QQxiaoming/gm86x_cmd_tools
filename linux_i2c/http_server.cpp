@@ -149,7 +149,7 @@ int run_http_server(CommandContext &context, const std::string &bind_address, st
     address.sin_port = htons(port);
     if (::inet_pton(AF_INET, bind_address.c_str(), &address.sin_addr) != 1) {
         ::close(listener);
-        throw std::invalid_argument("serve --bind requires an IPv4 address");
+        throw std::invalid_argument("--server requires a valid IPv4 address");
     }
     if (::bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) < 0 ||
         ::listen(listener, 16) < 0) {

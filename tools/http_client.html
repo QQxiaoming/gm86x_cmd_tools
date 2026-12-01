@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GM86x 设备调试</title>
+<style>
+  :root { font-family: system-ui, sans-serif; color: #17243b; background: #f1f5f9; }
+  * { box-sizing: border-box; } body { max-width: 1280px; margin: auto; padding: 20px; }
+  h1 { margin: 0 0 4px; font-size: 1.7rem; } h2 { font-size: 1.1rem; margin: 0 0 12px; }
+  h3 { font-size: 1rem; margin: 16px 0 6px; } p { line-height: 1.5; }
+  .warning { color: #804000; background: #fff3d4; padding: 10px 14px; border-radius: 6px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(310px, .8fr); gap: 16px; }
+  section { background: white; border: 1px solid #d8e1eb; border-radius: 9px; padding: 18px; min-width: 0; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  button, input, select, textarea { font: inherit; }
+  button { border: 1px solid #b2c2d3; border-radius: 5px; background: white; color: #18304c; padding: 8px 12px; cursor: pointer; }
+  button:hover { background: #edf4fc; } button:disabled { opacity: .5; cursor: wait; }
+  nav button[aria-selected=true], .primary { color: white; background: #1762b3; border-color: #1762b3; }
+  nav button[aria-selected=true]:hover, .primary:hover { background: #104c8c; }
+  .danger { color: #a12c21; border-color: #d7a29e; }
+  label { display: block; font-weight: 600; margin: 12px 0 5px; }
+  input:not([type=checkbox]), select, textarea { width: 100%; padding: 8px; border: 1px solid #aebccd; border-radius: 5px; background: white; }
+  input[type=checkbox] { width: auto; } textarea { min-height: 80px; resize: vertical; font-family: monospace; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 14px; }
+  .help, .muted { color: #53647b; font-size: .9rem; }
+  .help { margin: 4px 0; } .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 6px; }
+  .error { color: #b42318; white-space: pre-wrap; } .badge { display: inline-block; padding: 3px 8px; border-radius: 12px; background: #e7eef6; }
+  pre { background: #17243b; color: #eaf1fa; padding: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 5px; }
+  ul { padding-left: 20px; } li { margin: 6px 0; overflow-wrap: anywhere; } a { color: #175cd3; cursor: pointer; }
+  details { margin-top: 14px; } summary { cursor: pointer; font-weight: 600; }
+  @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } body { padding: 12px; } }
+</style>
+</head>
+<body>
+<h1>GM86x 设备调试</h1>
+<p>设备服务：<strong id="device">连接中…</strong></p>
+<p class="warning">设备服务无认证、无加密。写入、复位和升级会影响设备，请仅在可信网络操作。</p>
+<p id="message" class="error" role="alert"></p>
+<div class="layout">
+<section>
+  <h2>选择操作</h2>
+  <nav id="tabs" aria-label="操作分类"></nav>
+  <div id="panel">
+    <label for="operation">操作</label>
+    <select id="operation"></select>
+    <p id="description" class="help"></p>
+    <div id="fields" class="fields"></div>
+    <p id="risk" class="error"></p>
+    <div class="actions"><button id="run" class="primary" disabled>执行操作</button></div>
+    <p class="muted">每次执行自动创建独立任务。寄存器等数值可使用十进制或 0x 十六进制；采集次数和间隔使用十进制。全局连接参数由设备服务启动时决定。</p>
+    <p id="viewerLink" hidden>采集完成后，在右侧下载 CSV，然后打开 <a href="/aec-viewer" target="_blank" rel="noopener">AE 曲线回放</a>并选择文件。</p>
+  </div>
+</section>
+<section>
+  <h2>任务与结果</h2>
+  <label for="job">当前任务</label>
+  <select id="job"><option value="">暂无任务</option></select>
+  <p>状态：<strong id="state" class="badge">—</strong></p>
+  <p id="jobError" class="error"></p>
+  <div class="actions"><button id="refresh">刷新</button><button id="remove" class="danger">删除任务及其文件</button></div>
+  <p class="muted">自动刷新。关闭网页不会取消任务；任务 ID 存于本浏览器，设备服务重启后不能恢复。</p>
+  <h3>任务文件</h3><ul id="files"><li class="muted">暂无文件</li></ul>
+  <h3>执行输出</h3><pre id="stdout">—</pre>
+  <h3>进度 / 错误输出</h3><pre id="stderr">—</pre>
+  <p class="muted">页面显示输出末尾 8192 字节；完整输出可下载 __stdout 和 __stderr。</p>
+</section>
+</div>
+<script>
+const token = "__CLIENT_TOKEN__";
+const $ = id => document.getElementById(id);
+const headers = {"X-Client-Token": token};
+const input = (key, label, options = {}) => ({key, label, ...options});
+const channel = () => input("channel", "通道", {choices: [["1", "通道 1"], ["2", "通道 2"], ["all", "两个通道"]]});
+const address = (label = "寄存器地址") => input("address", label, {placeholder: "例如 0x100"});
+const value = (label = "写入值") => input("value", label, {placeholder: "例如 0x01"});
+const slot = () => input("slot", "用户配置槽位", {placeholder: "0–128"});
+const output = defaultValue => input("output", "输出文件名", {defaultValue, output: true, help: "仅支持 ASCII 文件名，生成后从右侧下载。"});
+const upload = (name = "input.bin") => input("file", "选择本地文件", {type: "file", remoteName: name, help: `上传到任务目录，设备端文件名为 ${name}，最大 16 MiB。`});
+const operation = (label, command, fields = [], options = {}) => ({label, command, fields, ...options});
+const catalog = [
+  {label: "设备状态", operations: [
+    operation("设备探测", "probe"), operation("读取硬件信息", "get-hw-info"),
+    operation("读取固件版本", "get-fw-version"), operation("读取 ISP 版本", "isp-get-version"),
+    operation("读取设备状态", "get-status"), operation("读取序列号", "read-sn"),
+    operation("读取时间戳", "get-timestamp"), operation("时间同步交换", "time-sync-exchange"),
+    operation("读取温度", "temp-read", [input("sensor", "温度传感器", {choices: [["left", "左"], ["right", "右"], ["laser", "激光 1"], ["laser2", "激光 2"]]})]),
+    operation("读取 IMU", "imu-read", [input("count", "读取数量", {defaultValue: "1", positive: true})]),
+    operation("读取自动配置槽位", "get-auto-userset-slot"),
+    operation("MCU 复位", "mcu-reset", [], {danger: "将复位 MCU，可能中断设备工作。"}),
+  ]},
+  {label: "AE 调试", operations: [
+    operation("读取 AE 状态", "de100-dump-aec", [channel()], {description: "只读采样当前曝光、增益、亮度和调试状态。默认读取通道 1。"}),
+    operation("录制 AE 数据", "de100-record-aec", [
+      channel(), output("capture.csv"),
+      input("count", "采集次数", {defaultValue: "120", positive: true, flag: "--count"}),
+      input("interval", "间隔（毫秒）", {defaultValue: "500", positive: true, flag: "--interval-ms"}),
+      input("device", "设备标签（可选）", {optional: true, flag: "--device"}),
+      input("firmware", "固件标签（可选）", {optional: true, flag: "--firmware"}),
+      input("sensor", "传感器标签（可选）", {optional: true, flag: "--sensor"}),
+    ], {description: "按周期录制 CSV，右侧实时显示采集进度。标签仅供记录，不验证设备信息。", viewer: true}),
+    operation("读取 DE100 统计信息", "de100-get-statistics"),
+    operation("读取匹配调试寄存器", "de100-dump-match-debug-reg", [input("probe", "探测寄存器（可选）", {optional: true})]),
+  ]},
+  {label: "寄存器", operations: [
+    operation("读取 DE100 16 位地址 / 8 位值", "de100-read", [address()]),
+    operation("写入 DE100 16 位地址 / 8 位值", "de100-write", [address(), value()], {danger: "将修改 DE100 寄存器。"}),
+    operation("读取 DE100 32 位地址 / 8 位值", "de100-read-reg32-val8", [address()]),
+    operation("写入 DE100 32 位地址 / 8 位值", "de100-write-reg32-val8", [address(), value()], {danger: "将修改 DE100 寄存器。"}),
+    operation("读取 DE100 32 位地址 / 32 位值", "de100-read-reg32-val32", [address()]),
+    operation("写入 DE100 32 位地址 / 32 位值", "de100-write-reg32-val32", [address(), value()], {danger: "将修改 DE100 寄存器。"}),
+    operation("连续读取 DE100 32 位寄存器", "de100-dump-reg32", [address("起始地址"), input("count", "寄存器数量", {defaultValue: "1", positive: true})]),
+    operation("读取 DE100 传感器寄存器", "de100-subsnr-read", [input("channel", "传感器", {choices: [["1", "通道 1"], ["2", "通道 2"]]}), address()]),
+    operation("写入 DE100 传感器寄存器", "de100-subsnr-write", [channel(), address(), value()], {danger: "将修改传感器寄存器。", map: {channel: {all: "3"}}}),
+    operation("读取 ISP 寄存器", "isp-read", [address()]),
+    operation("写入 ISP 寄存器", "isp-write", [address(), value()], {danger: "将修改 ISP 寄存器。"}),
+    operation("读取 ISP 传感器寄存器", "isp-subsnr-read", [address()]),
+    operation("写入 ISP 传感器寄存器", "isp-subsnr-write", [address(), value()], {danger: "将修改传感器寄存器。"}),
+  ]},
+  {label: "相机配置", operations: [
+    operation("读取 GigE 无符号整数", "gige-read-u32", [address("寄存器地址或名称")]),
+    operation("读取 GigE 有符号整数", "gige-read-i32", [address("寄存器地址或名称")]),
+    operation("读取 GigE 浮点数", "gige-read-float", [address("寄存器地址或名称")]),
+    operation("写入 GigE 无符号整数", "gige-write-u32", [address("寄存器地址或名称"), value()], {danger: "将修改相机配置。"}),
+    operation("写入 GigE 有符号整数", "gige-write-i32", [address("寄存器地址或名称"), value()], {danger: "将修改相机配置。"}),
+    operation("写入 GigE 浮点数", "gige-write-float", [address("寄存器地址或名称"), value()], {danger: "将修改相机配置。"}),
+    operation("下载 GenICam XML", "gige-get-xml", [output("camera.xml")]),
+    operation("读取用户配置槽位", "read-userset-slot", [slot(), output("userset.bin")]),
+    operation("读取标定数据", "read-calib", [output("calib.bin")]),
+    operation("应用用户配置", "apply-userset", [slot()], {danger: "将应用指定的用户配置。"}),
+    operation("设置自动配置槽位", "set-auto-userset-slot", [slot()], {danger: "将修改自动加载的用户配置槽位。"}),
+    operation("写入序列号", "write-sn", [input("serial", "序列号")], {danger: "将修改设备序列号。"}),
+  ]},
+  {label: "固件与数据", operations: [
+    ...[["系统固件", "sys"], ["配置", "cfg"], ["标定数据", "calib"], ["用户数据", "userdata"]].map(
+      ([label, part]) => operation(`更新${label}`, `update-${part}-file`, [upload(), input("offset", "起始偏移（可选）", {optional: true, placeholder: "留空使用默认值"})], {danger: `将更新${label}，请确认文件及设备，执行期间不要断电。`})),
+    operation("更新用户配置槽位", "update-userset-file", [slot(), upload(), input("offset", "起始偏移（可选）", {optional: true})], {danger: "将覆盖指定用户配置，执行期间不要断电。"}),
+    operation("更新启动固件", "update-boot-file", [input("password", "启动区密码", {placeholder: "例如 0xffffffff"}), upload(), input("offset", "起始偏移（可选）", {optional: true})], {danger: "将更新启动固件，操作错误可能导致设备无法启动。"}),
+    operation("读取 ISP Flash 状态", "isp-flash-status"),
+    operation("更新 ISP Flash", "isp-flash-update", [upload("image.src")], {danger: "将更新 ISP Flash，执行期间不要断电。"}),
+    operation("终止 ISP Flash 更新", "isp-flash-abort", [], {danger: "将终止 ISP Flash 更新。"}),
+    operation("擦除用户配置", "erase-userset", [input("slot", "槽位或 all", {placeholder: "0–128 或 all"})], {danger: "将擦除用户配置，无法撤销。"}),
+    operation("擦除标定数据", "erase-calib", [], {danger: "将擦除标定数据，无法撤销。"}),
+    operation("格式化用户数据", "format-userdata", [], {danger: "将格式化用户数据，无法撤销。"}),
+  ]},
+  {label: "高级命令", operations: [
+    operation("自定义命令", "", [], {custom: true, danger: "自定义命令可能修改设备或服务端文件，请核对命令及参数。"}),
+  ]},
+];
+let storageKey, ready = false, busy = false, currentTab = 1, ids = [], labels = {};
+const missingJobs = new Set();
+
+async function request(path, options = {}) {
+  const response = await fetch("/api" + path, {...options, headers: {...headers, ...options.headers}});
+  if (!response.ok) {
+    let text = await response.text();
+    try { text = JSON.parse(text).error || text; } catch (_) {}
+    const error = new Error(`HTTP ${response.status}: ${text}`);
+    error.status = response.status;
+    throw error;
+  }
+  return response;
+}
+async function json(path, method, data) {
+  const options = {method};
+  if (data !== undefined) {
+    options.headers = {"Content-Type": "application/json"};
+    options.body = JSON.stringify(data);
+  }
+  return (await request(path, options)).json();
+}
+function showError(error) { $("message").textContent = error.message || String(error); }
+function selected() {
+  if (!$("job").value) throw new Error("请先选择任务");
+  return $("job").value;
+}
+function renderJobs(current) {
+  $("job").replaceChildren(new Option("请选择任务", ""));
+  for (const id of ids) $("job").add(new Option(`${labels[id] || "任务"} · ${id.slice(0, 8)}`, id));
+  $("job").value = current || "";
+  localStorage.setItem(storageKey, JSON.stringify(ids));
+  localStorage.setItem(storageKey + ":labels", JSON.stringify(labels));
+}
+function resetDetails() {
+  $("state").textContent = "—"; $("jobError").textContent = "";
+  $("stdout").textContent = "—"; $("stderr").textContent = "—";
+  $("files").replaceChildren();
+}
+async function refresh() {
+  const id = $("job").value;
+  if (!id) { resetDetails(); return; }
+  if (missingJobs.has(id)) {
+    resetDetails(); $("state").textContent = "已失效";
+    $("jobError").textContent = "任务不存在，服务可能已重启；可删除此记录。";
+    return;
+  }
+  let status, files;
+  try {
+    status = await json("/jobs/" + id, "GET");
+    files = await json("/jobs/" + id + "/files", "GET");
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    missingJobs.add(id);
+    if ($("job").value === id) await refresh();
+    return;
+  }
+  if ($("job").value !== id) return;
+  const states = {pending: "待执行", queued: "排队中", running: "执行中", succeeded: "成功", failed: "失败"};
+  $("state").textContent = states[status.state] || status.state;
+  $("jobError").textContent = status.error || "";
+  $("stdout").textContent = status.stdout_tail || "—";
+  $("stderr").textContent = status.stderr_tail || "—";
+  $("files").replaceChildren();
+  for (const file of files.files) {
+    const item = document.createElement("li"), link = document.createElement("a");
+    link.textContent = `${file.name}（${file.size} 字节）`; link.href = "#";
+    link.onclick = async event => {
+      event.preventDefault();
+      try {
+        const blob = await (await request(`/jobs/${id}/files/${encodeURIComponent(file.name)}`)).blob();
+        const url = URL.createObjectURL(blob), download = document.createElement("a");
+        download.href = url; download.download = file.name; download.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) { showError(error); }
+    };
+    item.append(link); $("files").append(item);
+  }
+}
+async function action(callback, clearMessage = true) {
+  if (busy) return;
+  busy = true; $("run").disabled = true;
+  if (clearMessage) $("message").textContent = "";
+  try { await callback(); } catch (error) { showError(error); }
+  finally { busy = false; $("run").disabled = !ready; }
+}
+function renderTabs() {
+  $("tabs").replaceChildren();
+  catalog.forEach((group, index) => {
+    const button = document.createElement("button");
+    button.textContent = group.label;
+    button.setAttribute("aria-selected", String(index === currentTab));
+    button.onclick = () => { currentTab = index; renderTabs(); renderOperations(); };
+    $("tabs").append(button);
+  });
+}
+function renderOperations() {
+  $("operation").replaceChildren();
+  catalog[currentTab].operations.forEach((entry, index) => $("operation").add(new Option(entry.label, String(index))));
+  renderFields();
+}
+function activeOperation() { return catalog[currentTab].operations[Number($("operation").value)]; }
+function renderFields() {
+  const entry = activeOperation();
+  $("description").textContent = entry.description || "";
+  $("risk").textContent = entry.danger || "";
+  $("viewerLink").hidden = !entry.viewer;
+  $("fields").replaceChildren();
+  const fields = entry.custom ? [
+    input("command", "命令名"),
+    input("args", "参数（JSON 字符串数组）", {type: "textarea", defaultValue: "[]"}),
+    input("files", "上传文件（可选）", {type: "file", multiple: true, optional: true, help: "参数中填写对应的文件名；只支持平坦 ASCII 文件名。"}),
+  ] : entry.fields;
+  for (const field of fields) {
+    const wrapper = document.createElement("div"), label = document.createElement("label");
+    const id = "field-" + field.key;
+    label.htmlFor = id; label.textContent = field.label; wrapper.append(label);
+    let control;
+    if (field.choices) {
+      control = document.createElement("select");
+      for (const [v, text] of field.choices) control.add(new Option(text, v));
+    } else {
+      control = document.createElement(field.type === "textarea" ? "textarea" : "input");
+      if (field.type !== "textarea") control.type = field.type || "text";
+      if (field.defaultValue !== undefined) control.value = field.defaultValue;
+      if (field.placeholder) control.placeholder = field.placeholder;
+      if (field.multiple) control.multiple = true;
+    }
+    control.id = id; wrapper.append(control);
+    if (field.help) { const help = document.createElement("p"); help.className = "help"; help.textContent = field.help; wrapper.append(help); }
+    $("fields").append(wrapper);
+  }
+}
+function safeFilename(name) {
+  return /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(name) && !["__stdout", "__stderr"].includes(name);
+}
+function prepare(entry) {
+  const files = [], args = [];
+  if (entry.custom) {
+    const command = $("field-command").value.trim();
+    let customArgs;
+    try { customArgs = JSON.parse($("field-args").value); } catch (_) { throw new Error("参数必须是 JSON 字符串数组"); }
+    if (!command || !Array.isArray(customArgs) || !customArgs.every(arg => typeof arg === "string"))
+      throw new Error("请输入命令名和 JSON 字符串数组");
+    for (const file of $("field-files").files) {
+      if (!safeFilename(file.name)) throw new Error(`不支持的文件名：${file.name}`);
+      files.push({file, name: file.name});
+    }
+    return {command, args: customArgs, files};
+  }
+  for (const field of entry.fields) {
+    const control = $("field-" + field.key);
+    if (field.type === "file") {
+      if (!control.files.length) throw new Error(`请选择${field.label}`);
+      files.push({file: control.files[0], name: field.remoteName});
+      args.push(field.remoteName);
+      continue;
+    }
+    let text = control.value.trim();
+    if (!text && field.optional) continue;
+    if (!text) throw new Error(`请填写${field.label}`);
+    if (field.positive && (!/^[0-9]+$/.test(text) || Number(text) < 1 || Number(text) > 4294967295))
+      throw new Error(`${field.label}必须是 1–4294967295 的十进制整数`);
+    if (field.output && !safeFilename(text)) throw new Error("输出文件名必须是平坦 ASCII 文件名，且不能使用保留名称");
+    if (entry.map && entry.map[field.key]) text = entry.map[field.key][text] || text;
+    if (field.output && entry.command === "de100-record-aec") args.push("--output");
+    if (field.flag) args.push(field.flag);
+    args.push(text);
+  }
+  return {command: entry.command, args, files};
+}
+$("operation").onchange = renderFields;
+$("run").onclick = () => action(async () => {
+  const entry = activeOperation(), prepared = prepare(entry);
+  for (const item of prepared.files) if (item.file.size > 16 * 1024 * 1024) throw new Error(`文件超过 16 MiB：${item.file.name}`);
+  if (entry.danger && !confirm(`${entry.danger}\n\n命令：${prepared.command}\n参数：${JSON.stringify(prepared.args)}\n\n确认执行？`)) return;
+  const job = await json("/jobs", "POST", {});
+  ids.push(job.id); labels[job.id] = entry.label; renderJobs(job.id); resetDetails();
+  try {
+    for (const item of prepared.files)
+      await request(`/jobs/${job.id}/files/${item.name}`, {method: "PUT", headers: {"Content-Type": "application/octet-stream"}, body: item.file});
+    await json(`/jobs/${job.id}/run`, "POST", {command: prepared.command, args: prepared.args});
+  } catch (error) {
+    throw new Error(`任务 ${job.id} 上传或提交未确认：${error.message}。任务可能已运行，请在右侧查看状态。`);
+  }
+  await refresh();
+});
+$("job").onchange = () => action(refresh);
+$("refresh").onclick = () => action(refresh);
+$("remove").onclick = () => action(async () => {
+  const id = selected();
+  if (!confirm("删除此任务及其全部文件？")) return;
+  try { await json("/jobs/" + id, "DELETE"); }
+  catch (error) { if (error.status !== 404) throw error; }
+  ids = ids.filter(value => value !== id); delete labels[id]; missingJobs.delete(id); renderJobs(""); resetDetails();
+});
+renderTabs(); renderOperations();
+(async () => {
+  try {
+    const config = await json("/config", "GET");
+    $("device").textContent = config.device;
+    storageKey = "gm86x-jobs:" + config.device;
+    const saved = JSON.parse(localStorage.getItem(storageKey) || "[]");
+    ids = Array.isArray(saved) ? saved.filter(id => typeof id === "string" && /^[0-9a-f]{32}$/.test(id)) : [];
+    const savedLabels = JSON.parse(localStorage.getItem(storageKey + ":labels") || "{}");
+    labels = savedLabels && typeof savedLabels === "object" && !Array.isArray(savedLabels) ? savedLabels : {};
+    renderJobs(ids[ids.length - 1]);
+    ready = true; $("run").disabled = false;
+    setInterval(() => { if (!busy && $("job").value) action(refresh, false); }, 1000);
+    await refresh();
+  } catch (error) { showError(error); }
+})();
+</script>
+</body>
+</html>

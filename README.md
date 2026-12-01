@@ -95,11 +95,11 @@ code is embedded in the binary. The upgrade-only and UVC tools do not support
 this mode.
 
 ```sh
-gm86x_cmd_i2c_tools --sn CAMERA_SN serve --bind 0.0.0.0 --port 8080
+gm86x_cmd_i2c_tools --sn CAMERA_SN --server 0.0.0.0 8080
 ```
 
-The default bind address is `127.0.0.1` and the default port is 8080. Device
-selection and global options such as `--buffer-updates` are fixed at server
+The IPv4 bind address and port are required after `--server`. Device selection
+and global options such as `--buffer-updates` are fixed at server
 startup; job arguments are command-specific, not global options. The I2C
 advisory lock is held for the life of the service.
 
@@ -156,6 +156,31 @@ holds at most 100 jobs until deleted. The service prints the temporary job
 directory at startup. Job state is not recovered after restart; files are
 retained on disk unless the job was deleted. Interrupting the service can
 interrupt an active device operation, including an update.
+
+### Local browser client
+
+On the client computer, run the standard-library Python web client:
+
+```sh
+python3 tools/http_client.py --device http://192.168.120.121:8080
+```
+
+Open the printed `http://127.0.0.1:8765/` address. Choose an operation from
+the device, AE, register, camera configuration, or firmware tabs and fill in
+its fields. Each execution creates a job automatically; update forms upload
+the selected file before starting. The advanced tab accepts other commands,
+JSON argument arrays, and optional uploads. Writes and updates require
+confirmation. Status and output refresh automatically, and job files can be
+downloaded or deleted. The AE tab links to the offline curve viewer: download
+the resulting CSV first, then open it in the viewer. Job IDs are retained in
+the browser's local storage, but the device service does not restore jobs
+after a restart. Use `--port 0` to choose an available local port, or specify
+another port explicitly.
+
+The client listens only on localhost and forwards requests to the single
+device configured at startup. It does not add authentication or encryption to
+the device service: both endpoints must be used only in a trusted environment.
+Closing the browser or client does not cancel a running device job.
 
 ## Linux I2C locking
 

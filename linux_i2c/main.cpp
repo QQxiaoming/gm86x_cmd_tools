@@ -25,10 +25,10 @@ Global options:
     --sn <serial>            select by camera serial number
     --list-devices           list candidate devices and their camera serial numbers
     -s, --scan <0|1>         resolve I2C bus/address from /dev/media*)";
-	gm86x::CommandDispatcher::print_help(name);
 #ifndef GM86X_UPGRADE_ONLY
-    std::cout << "\n    serve [--bind <ipv4>] [--port <port>]  run HTTP server (Linux I2C)\n";
+    std::cout << "\n    --server <ipv4> <port>  run HTTP server (Linux I2C)";
 #endif
+	gm86x::CommandDispatcher::print_help(name);
 }
 
 int main(int argc, char **argv) {
@@ -49,6 +49,7 @@ int main(int argc, char **argv) {
         std::optional<bool> buffer_updates;
         std::optional<bool> wait_state;
         bool end_update = false;
+        bool server = false;
         std::size_t retries = 1000;
         auto interval = std::chrono::microseconds(5000);
         int index = 1;
@@ -87,6 +88,10 @@ int main(int argc, char **argv) {
             }
             else if (option == "--end-update")
                 end_update = true;
+            else if (option == "--server") {
+                server = true;
+                break;
+            }
             else if (option == "--seq" && index < argc)
                 sequence = gm86x::parse_byte(argv[index++]);
             else if ((option == "-b" || option == "--bus") && index < argc)
@@ -130,12 +135,17 @@ int main(int argc, char **argv) {
             });
             return gm86x::print_camera_devices(std::cout, devices) ? 0 : 1;
         }
-        if (index >= argc)
+        if (!server && index >= argc)
             throw std::invalid_argument("missing command");
         std::vector<std::string> args;
-        for (int i = index + 1; i < argc; ++i)
-            args.emplace_back(argv[i]);
-        if (gm86x::CommandDispatcher::run_offline(argv[index], args)) {
+        if (server) {
+            for (int i = index; i < argc; ++i)
+                args.emplace_back(argv[i]);
+        } else {
+            for (int i = index + 1; i < argc; ++i)
+                args.emplace_back(argv[i]);
+        }
+        if (!server && gm86x::CommandDispatcher::run_offline(argv[index], args)) {
             if (serial)
                 throw std::invalid_argument("--sn cannot be used with an offline command");
             if (wait_state)
@@ -166,7 +176,7 @@ int main(int argc, char **argv) {
         client.set_polling(retries, interval);
         gm86x::print_boot_mode_notice(client, std::cerr);
         if (scan) {
-            if (std::string(argv[index]) == "gige-get-xml" && args.empty()) {
+            if (!server && index < argc && std::string(argv[index]) == "gige-get-xml" && args.empty()) {
                 std::cerr << "Discovered I2C target: bus=" << bus << " addr=0x"
                           << std::hex << static_cast<int>(address) << std::dec << '\n';
             } else {
@@ -186,22 +196,13 @@ int main(int argc, char **argv) {
             client.set_wait_state(*wait_state);
         gm86x::CommandContext context{client, sequence, buffer_updates, end_update};
 #ifndef GM86X_UPGRADE_ONLY
-        if (std::string(argv[index]) == "serve") {
-            std::string bind_address = "127.0.0.1";
-            std::uint16_t port = 8080;
-            for (std::size_t i = 0; i < args.size(); ++i) {
-                const auto &option = args[i];
-                if (option != "--bind" && option != "--port")
-                    throw std::invalid_argument("unknown serve option: " + option);
-                if (++i == args.size())
-                    throw std::invalid_argument(option + " requires a value");
-                if (option == "--bind")
-                    bind_address = args[i];
-                else {
-                    port = gm86x::parse_u16(args[i]);
-                    if (port == 0) throw std::invalid_argument("serve port must be nonzero");
-                }
-            }
+        if (server) {
+            if (args.size() != 2)
+                throw std::invalid_argument("--server requires <ipv4> <port>");
+            const std::string bind_address = args[0];
+            const std::uint16_t port = gm86x::parse_u16(args[1]);
+            if (port == 0)
+                throw std::invalid_argument("--server port must be nonzero");
             return gm86x::run_http_server(context, bind_address, port);
         }
 #endif
