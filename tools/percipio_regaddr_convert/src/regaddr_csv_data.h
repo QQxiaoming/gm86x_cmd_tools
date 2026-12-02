@@ -34,7 +34,7 @@ DeviceManufacturerInfo_RegAddr,string,48,0xa8
 
 DeviceSerialNumber_RegAddr,string,16,0xd8
 
-DeviceUserID_RegAddr,string,32,0xe8
+DeviceUserID_RegAddr,string,16,0xe8
 
 GevFirstURL_RegAddr,string,512,0x200
 
@@ -92,6 +92,9 @@ GevSCDA_RegAddr,integer,4,0xd18
 
 //(SCSP0)O R 4 First Stream Channel Source Port register.
 GevSCSP_RegAddr,integer,4,0xd1c
+
+//(PayloadSize0)M R 4 First Stream Channel Payload Size register (manufacturer-specific, 由 GVSP 层按 Stream 计算).
+GevSCPayloadSizeVal_RegAddr,integer,4,0xd30
 )CSVDATA";
 
 inline constexpr std::string_view kGmslBootstrapRegCsv = R"CSVDATA(
@@ -447,10 +450,13 @@ RegistersStreaming_SupportInq_Bit
 RegionControl_SupportInq_Bit
 //Watermark control function
 WatermarkControl_SupportInq_Bit
+//TCP transport support
+TcpTransportSupportInq_Bit
 //Accel IMU data correction post process function
 AccelFrameTransformed_SupportInq_Bit
 //Gyro IMU data correction post process function
 GyroFrameTransformed_SupportInq_Bit
+
 //IMU support inquiry
 IMUSupportInq_Bit
 
@@ -612,6 +618,11 @@ DataCompressTypeLZ4Inq_Bit
 FirmwareUpdateControl_RegAddr,integer,4
 
 Timestamp_RegAddr,integer,8
+
+//DeviceLinkThroughputLimit(Mode) control (Bps, 0=unlimited) - standard GenICam
+DeviceLinkThroughputLimitMode_RegAddr,integer,4
+DeviceLinkThroughputLimit_RegAddr,integer,4
+TcpEnable_RegAddr,integer,4
 
 PostProcessing_AccelFrameTransformedEnabled_RegAddr,integer,4
 PostProcessing_GyroFrameTransformedEnabled_RegAddr,integer,4
@@ -812,6 +823,7 @@ EventControl_FrameTrigger_Inq_Bit
 EventControl_FrameTriggerMissed_Inq_Bit
 EventControl_Error_Inq_Bit
 EventControl_IMU_Inq_Bit
+EventControl_AEStatic_Inq_Bit
 
 EventSelector_RegAddr,integer,4
 EventNotification_RegAddr,integer,4
@@ -990,6 +1002,11 @@ DepthQualityLowSupportInq_Bit
 DepthQualityMediumSupportInq_Bit
 DepthQualityHighSupportInq_Bit
 DepthRegisterToColorEnableInq_Bit
+DepthStreamSgpmLRCSupportInq_Bit,bit,9
+DepthStreamSgpmSpeckleFilterSupportInq_Bit,bit,10
+DepthStreamSgpmDepthFilterSupportInq_Bit,bit,11
+DepthStreamDirectGlobalSeparationSupportInq_Bit,bit,12
+DepthStreamFlyingPixelFilterSupportInq_Bit,bit,13
 
 //stream format Idx
 //StreamPixelFormatIdx_RegAddr,integer,4
@@ -1651,8 +1668,67 @@ DepthStreamSgbmSpeckleFilterMaxPhysicalSize_RegAddr,float,4
 DepthStreamSgbmSpeckleFilterMaxPhysicalSizeMin_RegAddr,float,4
 DepthStreamSgbmSpeckleFilterMaxPhysicalSizeMax_RegAddr,float,4
 
-DepthStreamRegisterToColorEnable_RegAddr,integer,4
+DepthStreamRegisterToColorEnable_RegAddr,integer,4,0x880478
 
+//Magpie disparity post-process parameters. Keep explicit addresses ABI-stable.
+DepthStreamSgpmLRCThreshold_RegAddr,integer,4,0x88047c
+DepthStreamSgpmLRCThresholdMin_RegAddr,integer,4,0x880480
+DepthStreamSgpmLRCThresholdMax_RegAddr,integer,4,0x880484
+DepthStreamSgpmSpeckleFilterEnable_RegAddr,integer,4,0x880488
+PatternConfigSource_RegAddr,integer,4,0x88048C
+PatternConfigAlgorithm_RegAddr,integer,4,0x880490
+PatternConfigAssetId_RegAddr,integer,4,0x880494
+PatternConfigApply_RegAddr,integer,4,0x880498
+PatternConfigState_RegAddr,integer,4,0x88049C
+PatternConfigError_RegAddr,integer,4,0x8804A0
+PatternConfigFrameCount_RegAddr,integer,4,0x8804A4
+PatternConfigFloodAddress_RegAddr,integer,4,0x8804A8
+PatternConfigGrayFrequency_RegAddr,integer,4,0x8804AC
+PatternConfigGrayPhaseSteps_RegAddr,integer,4,0x8804B0
+PatternConfigGrayBackgroundFrames_RegAddr,integer,4,0x8804B4
+PatternConfigHeterodyneGroupCount_RegAddr,integer,4,0x8804B8
+PatternConfigRevision_RegAddr,integer,4,0x8804BC
+PatternConfigRetry_RegAddr,integer,4,0x8804C0
+PatternConfigHeterodyneGroup0Frequency_RegAddr,integer,4,0x8804D0
+PatternConfigHeterodyneGroup0Steps_RegAddr,integer,4,0x8804D4
+PatternConfigHeterodyneGroup0Sigma_RegAddr,float,4,0x8804D8
+PatternConfigHeterodyneGroup1Frequency_RegAddr,integer,4,0x8804DC
+PatternConfigHeterodyneGroup1Steps_RegAddr,integer,4,0x8804E0
+PatternConfigHeterodyneGroup1Sigma_RegAddr,float,4,0x8804E4
+PatternConfigHeterodyneGroup2Frequency_RegAddr,integer,4,0x8804E8
+PatternConfigHeterodyneGroup2Steps_RegAddr,integer,4,0x8804EC
+PatternConfigHeterodyneGroup2Sigma_RegAddr,float,4,0x8804F0
+PatternConfigHeterodyneGroup3Frequency_RegAddr,integer,4,0x8804F4
+PatternConfigHeterodyneGroup3Steps_RegAddr,integer,4,0x8804F8
+PatternConfigHeterodyneGroup3Sigma_RegAddr,float,4,0x8804FC
+PatternConfigHeterodyneGroup4Frequency_RegAddr,integer,4,0x880500
+PatternConfigHeterodyneGroup4Steps_RegAddr,integer,4,0x880504
+PatternConfigHeterodyneGroup4Sigma_RegAddr,float,4,0x880508
+
+DirectGlobalSeparationEnable_RegAddr,integer,4
+DirectGlobalSelectionMode_RegAddr,integer,4
+DirectGlobalRowMaskPeriod_RegAddr,integer,4
+DirectGlobalRowMaskDarkRows_RegAddr,integer,4
+DirectGlobalRowMaskShiftCount_RegAddr,integer,4
+DirectGlobalAdaptiveMinAmplitude_RegAddr,float,4
+DirectGlobalAdaptiveMaxResidual_RegAddr,float,4
+DirectGlobalAdaptiveMinResidualImprovement_RegAddr,float,4
+DirectGlobalAdaptivePhaseCompatibilityThreshold_RegAddr,float,4
+DirectGlobalAdaptivePreferTotalOnTie_RegAddr,integer,4
+PatternConfigHeterodyneWaveform_RegAddr,integer,4
+PatternConfigPositionCodeWaveform_RegAddr,integer,4,0x880538
+PatternConfigPositionCodePhaseShift_RegAddr,integer,4,0x88053C
+DebugRawPatternEnable_RegAddr,integer,4,0x880540
+DepthStreamSgpmMaxAmplitudeDiffPercent_RegAddr,integer,4,0x880544
+DepthStreamFlyingPixelFilterEnable_RegAddr,integer,4,0x880548
+DepthStreamFlyingPixelFilterAngleThreshold_RegAddr,float,4,0x88054C
+DepthStreamFlyingPixelFilterResidualThreshold_RegAddr,float,4,0x880550
+
+%headercode
+#define PatternConfigPositionCodeFrequency_RegAddr PatternConfigGrayFrequency_RegAddr
+#define PatternConfigPositionCodePhaseShiftSteps_RegAddr PatternConfigGrayPhaseSteps_RegAddr
+#define PatternConfigPositionCodeBackgroundFrames_RegAddr PatternConfigGrayBackgroundFrames_RegAddr
+%enddef
 
 //TY_INT_FILTER_THRESHOLD
 DepthStreamTofFilterThreshold_RegAddr,integer,4,0x890000
@@ -1762,6 +1838,8 @@ IRFlashLightSupportInq_Bit
 ColorFlashLightSupportInq_Bit
 //Light brightness ratio control function
 LightBrightnessRatioSupportInq_Bit
+//Custom laser pulse duration control function
+LaserPulseOverrideSupportInq_Bit
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////
 //The actual offset address corresponding to the current stream index, with multiple consecutive uint32_t values storing the offset addresses of different streams respectively.
@@ -1797,6 +1875,14 @@ Color_FlashLight_PowerMin_RegAddr,integer,4
 Color_FlashLight_PowerMax_RegAddr,integer,4
 //Light brightness ratio
 LightBrightnessRatio_RegAddr,float,4,
+//Custom laser pulse duration override enable
+LaserPulseOverrideEnable_RegAddr,integer,4
+//Custom laser pulse duration in microseconds
+LaserPulseDuration_RegAddr,float,4
+//Maximum custom laser pulse duration in microseconds
+LaserPulseDurationMax_RegAddr,float,4
+//Minimum custom laser pulse duration in microseconds
+LaserPulseDurationMin_RegAddr,float,4
 
 LaserPatternIndex,integer,0,0
 IRLightControllerIndex,integer,0,1
@@ -1985,6 +2071,7 @@ UserSetDescription_RegAddr,string,512,0x0100
 UserSetLoad_RegAddr,integer,4
 UserSetSave_RegAddr,integer,4
 UserSetDefaultSelector_RegAddr,integer,4
+UserSetDescriptions_RegAddr,byte array,8192,0x1000
 
 %xmlcode
 <IntReg Name="SourceBaseAddress_Reg" NameSpace="Standard">
@@ -2173,6 +2260,7 @@ FrameTrigger_EventId,EventId,0x9000
 FrameTriggerMissed_EventId,EventId,0x9001
 Error_EventId,EventId,0x9002
 IMU_EventId,EventId,0x9003
+AEStatic_EventId,EventId,0x9004
 
 %event_xmlcode
 <Group Comment="EventControl">
@@ -2232,6 +2320,13 @@ IMU_EventId,EventId,0x9003
       <pIsImplemented>EventControl_IMU_Inq_Bit</pIsImplemented>
       <Value>%IMU_EventId%</Value>
     </EnumEntry>
+    <EnumEntry Name="AEStatic" NameSpace="Custom">
+      <ToolTip>AE static debug event carrying an opaque binary snapshot.</ToolTip>
+      <Description>AE static debug event carrying an opaque binary snapshot for internal debugging.</Description>
+      <DisplayName>AE Static</DisplayName>
+      <pIsImplemented>EventControl_AEStatic_Inq_Bit</pIsImplemented>
+      <Value>%AEStatic_EventId%</Value>
+    </EnumEntry>
     <pValue>EventSelector_Reg</pValue>
   </Enumeration>
   <IntReg Name="EventSelector_Reg" NameSpace="Custom">
@@ -2267,6 +2362,10 @@ IMU_EventId,EventId,0x9003
 </Port>
 <Port Name="EventIMUPort" NameSpace="Custom">
     <EventID>%IMU_EventId%</EventID>
+    <pIsImplemented>EventControl_SupportInq_Bit</pIsImplemented>
+</Port>
+<Port Name="EventAEStaticPort" NameSpace="Custom">
+    <EventID>%AEStatic_EventId%</EventID>
     <pIsImplemented>EventControl_SupportInq_Bit</pIsImplemented>
 </Port>
 
