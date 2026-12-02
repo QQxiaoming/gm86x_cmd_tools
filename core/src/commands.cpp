@@ -135,6 +135,8 @@ const char *CommandGroup::opcode_name(std::uint8_t opcode) {
         return "ISP_FLASH_UPDATE";
     case GMSL_COMMAND_GIGE_CAM_REGISTER_BATCH:
         return "GIGE_CAM_REGISTER_BATCH";
+    case GMSL_COMMAND_DE100_AE_DUMP:
+        return "DE100_AE_DUMP";
     default:
         return "UNKNOWN";
     }

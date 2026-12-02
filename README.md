@@ -28,11 +28,12 @@ gm86x_cmd_i2c_tools de100-dump-aec 1      # channel 1 only
 gm86x_cmd_uvc_tools de100-dump-aec 2      # channel 2 only
 ```
 
-The command uses the MCU's bulk AEC debug operation, not individual host-side
-register requests. It requires updated MCU firmware and the matching DE100 patch
-containing the AE debug snapshot. Older or mismatched patches cannot be detected
-automatically and may return misleading data. This read-only debug operation does
-not require `percipio-debug-unlock`.
+The command uses the standalone `DE100_AE_DUMP` GMSL command (`0x47`), not
+`PERCIPIO_DEBUG` or individual host-side register requests. It requires updated
+MCU firmware and the matching DE100 patch containing the AE debug snapshot.
+Older or mismatched patches cannot be detected automatically and may return
+misleading data. This read-only debug operation does not require
+`percipio-debug-unlock`.
 
 The output includes target and measured luma, exposure, gain, stability,
 thresholds, sorted block bounds, ratio and convergence mode. Exposure and gain

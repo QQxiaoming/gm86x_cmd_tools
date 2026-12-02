@@ -338,7 +338,7 @@ bool RegisterCommandGroup::try_run(std::string_view name_view, const std::vector
         const std::uint8_t first = !args.empty() && args[0] == "2" ? 2 : 1;
         const std::uint8_t last = !args.empty() && args[0] == "1" ? 1 : 2;
         for (std::uint8_t channel = first; channel <= last; ++channel) {
-            const auto response = execute(GMSL_COMMAND_PERCIPIO_DEBUG, {0xc2, channel}, false, false);
+            const auto response = execute(GMSL_COMMAND_DE100_AE_DUMP, {channel}, false, false);
             print_ae_dump(response.payload, channel);
         }
         return true;
@@ -417,7 +417,7 @@ bool RegisterCommandGroup::try_run(std::string_view name_view, const std::vector
                 const auto started = std::chrono::steady_clock::now();
                 const auto unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
-                const auto response = execute(GMSL_COMMAND_PERCIPIO_DEBUG, {0xc2, channel}, false, false);
+                const auto response = execute(GMSL_COMMAND_DE100_AE_DUMP, {channel}, false, false);
                 const auto values = decode_ae_dump(response.payload, channel);
                 const auto finished = std::chrono::steady_clock::now();
                 const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(started - session_start).count();
