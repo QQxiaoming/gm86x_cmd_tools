@@ -1,10 +1,6 @@
-/* config.h.  Manual config for MSVC.  */
+/* config.h.  Manual config for MSVC and MinGW.  */
 
-#ifndef _MSC_VER
-#warn "msvc/config.h shouldn't be included for your development environment."
-#error "Please make sure the msvc/ directory is removed from your build path."
-#endif
-
+#if defined(_MSC_VER)
 /* Visual Studio 2013 or later is required */
 #if (_MSC_VER < 1800)
 #error "Visual Studio 2013 or later is required."
@@ -36,6 +32,9 @@
 #pragma warning(disable:28719)
 /* Disable "The function 'InitializeCriticalSection' must be called from within a try/except block" */
 #pragma warning(disable:28125)
+#endif
+#elif !defined(__MINGW32__)
+#error "This libusb configuration supports MSVC and MinGW."
 #endif
 
 /* Define to the attribute for default visibility. */
