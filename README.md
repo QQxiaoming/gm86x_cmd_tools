@@ -20,6 +20,11 @@ without a configured expected version display only the current version.
 when available. It reports `ISPVersion` as unavailable if the device has no
 version, the ISP is not ready, or the firmware does not support the command.
 
+`temp-read left` reads the cached temperature. Use `temp-read left 1` to also
+show the supported minimum and maximum, in hundredths of a degree Celsius.
+Omitting the optional argument or specifying `0` retains the original response.
+The range option requires updated MCU firmware.
+
 ## AEC diagnostics
 
 ```sh
