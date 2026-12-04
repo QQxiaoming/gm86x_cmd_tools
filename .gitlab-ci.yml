@@ -1,0 +1,31 @@
+stages:
+  - build
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"
+    - if: $CI_COMMIT_TAG =~ /^V/
+
+build-windows:
+  stage: build
+  image: gitlab.percipio.xyz:4567/sys/gm86x_cmd_tools:latest
+  variables:
+    # Full history and tags so git describe embeds version information.
+    GIT_DEPTH: "0"
+  script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - cmake -S . -B build/windows-cross
+        -DCMAKE_SYSTEM_NAME=Windows
+        -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc
+        -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_EXE_LINKER_FLAGS=-static
+        -DZLIB_USE_STATIC_LIBS=ON
+        -DZLIB_INCLUDE_DIR=/usr/x86_64-w64-mingw32/include
+        -DZLIB_LIBRARY=/usr/x86_64-w64-mingw32/lib/libz.a
+    - cmake --build build/windows-cross --config Release --parallel
+  artifacts:
+    paths:
+      - build/windows-cross/gm86x_cmd_uvc_tools.exe
+      - build/windows-cross/gm86x_upgrade_uvc_tools.exe
