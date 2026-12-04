@@ -429,7 +429,7 @@ Commands:
     post-processor-cmd fpga-reg-bulk-read <start_register_address> <num_registers>
     post-processor-cmd fpga-reg-bulk-write <start_register_address> <num_registers> <values...>
     imu-read <count>
-    temp-read <0|1|2|3|left|right|laser|laser2>
+    temp-read <0|1|2|3|left|right|laser|laser2> [include_range:0|1]
     set-auto-userset-slot <slot>
     get-auto-userset-slot
     apply-userset <slot>

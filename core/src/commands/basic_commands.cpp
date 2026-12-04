@@ -413,13 +413,22 @@ bool BasicCommandGroup::try_run(std::string_view name_view, const std::vector<st
         return true;
     }
     if (name == "temp-read") {
-        require_args(args, 1, name + " requires an argument");
-        std::uint8_t channel = 0;
-        channel = temperature_channel(args[0]);
-        const auto response = execute(GMSL_COMMAND_TEMP_READ, {channel});
-        if (response.status == 0 && response.payload.size() == 2) {
+        if (args.empty() || args.size() > 2)
+            throw std::invalid_argument("temp-read requires <channel> [0|1]");
+        std::vector<std::uint8_t> payload{temperature_channel(args[0])};
+        if (args.size() == 2)
+            payload.push_back(parse_binary_value(args[1], name));
+        const auto response = execute(GMSL_COMMAND_TEMP_READ, payload);
+        if (response.status == 0) {
+            const auto expected_size = (payload.size() == 2 && payload[1] == 1) ? 6U : 2U;
+            if (response.payload.size() != expected_size)
+                throw std::runtime_error("temp-read response has invalid length");
             print_section("temperature");
             print_field("centi_deg_c") << read_le_s16(response.payload, 0) << '\n';
+            if (expected_size == 6U) {
+                print_field("min_centi_deg_c") << read_le_s16(response.payload, 2) << '\n';
+                print_field("max_centi_deg_c") << read_le_s16(response.payload, 4) << '\n';
+            }
         }
         return true;
     }
